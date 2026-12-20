@@ -1,30 +1,54 @@
 {
   "machines": {
     "propagator": {
-      "name": "Propagator", "kind": "propagator", "tier": "FT1", "support": 1, "site_life_min": 0,
-      "supply": "self", "area": "adjacent", "radius": 1, "cost": 0, "living": true,
-      "description": "Every 15 seconds of game time, seed the four adjoining plots as grass, add 1 Life concentration to each, and stabilize them.",
+      "order": 1,
+      "name": "Propagator",
+      "kind": "propagator",
+      "tier": "FT1",
+      "support": 1,
+      "supply": "tide",
+      "area": "adjacent",
+      "radius": 1,
+      "description": "After each tide, transforms modifiable land on the four adjoining plots into Grass and stabilizes them.",
       "deployment": {
-        "method": "flora", "life_cost": 1,
-        "instructions": "Plant 1 Life. Leave the first 5-second window empty, then wait 10 seconds."
+        "method": "frame",
+        "eternity": 1,
+        "silence": 0,
+        "instructions": "Place a Machine Frame, inject 1 Eternity point, and wait through the 5s addition window and 5s forming cycle."
       }
     },
     "collector": {
-      "name": "Collector", "kind": "collector", "tier": "FT1", "support": 1, "site_life_min": 1,
-      "supply": "self", "area": "adjacent", "radius": 1, "cost": 0, "living": true,
-      "description": "Every 15 seconds of game time, gain 1 Life point per 8 total Life concentration on the four adjoining plots, rounded down.",
+      "order": 2,
+      "name": "Collector",
+      "kind": "collector",
+      "tier": "FT1",
+      "support": 1,
+      "supply": "tide",
+      "area": "adjacent",
+      "radius": 1,
+      "description": "After each tide, gathers Life and Ember point yields from all differentiated yield-bearing cultivations on the four adjoining plots.",
       "deployment": {
-        "method": "flora", "life_cost": 2,
-        "instructions": "Plant 1 Life and add 1 more within 5 seconds. Leave the next 10-second window empty, then wait 10 seconds."
+        "method": "frame",
+        "eternity": 0,
+        "silence": 1,
+        "instructions": "Place a Machine Frame, inject 1 Silence point, and wait through the 5s addition window and 5s forming cycle."
       }
     },
     "extractor": {
-      "name": "Extractor", "kind": "extractor", "tier": "FT1", "support": 1,
-      "supply": "tide", "area": "surrounding", "radius": 1, "cost": 0, "living": true,
-      "description": "After a tide, draw 1 Life concentration from each positive plot in the surrounding eight. Every 8 drawn produces a liquid energy canister. Unused concentration carries over.",
+      "order": 3,
+      "name": "Extractor",
+      "kind": "extractor",
+      "tier": "FT1",
+      "support": 1,
+      "supply": "energy",
+      "area": "adjacent",
+      "radius": 1,
+      "description": "Powered by adjacent power-source cultivations (requires ≥2). After each tide, produces 1 energy canister with purity and cross-contamination calculated from the four adjoining sources.",
       "deployment": {
-        "method": "flora", "life_cost": 3,
-        "instructions": "Plant 1 Life, add 1 more within 5 seconds, then add a third within the next 10 seconds. Wait 10 seconds."
+        "method": "frame",
+        "eternity": 1,
+        "silence": 1,
+        "instructions": "Place a Machine Frame and inject 1 Eternity + 1 Silence point (in either order) within the 5s window, then wait 5s for forming."
       }
     }
   }

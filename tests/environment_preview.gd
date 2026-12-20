@@ -8,8 +8,7 @@ func _ready() -> void:
 	get_window().size = Vector2i(1600,960)
 	Settings.autosave_seconds = 0
 	Settings.tide_seconds = 0
-	Sim.new_game(2026)
-	Sim.inventory.life = 40
+	Sim.new_game(2026, false, {"machine_frame": 12})
 	Sim.set_process(false)
 	for id: String in Data.biome_order: Flora.grow_starters(id)
 	_game = preload("res://scenes/game.tscn").instantiate()

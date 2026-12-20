@@ -1,4 +1,4 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://dudd03ihej16p"]
 
 [ext_resource type="ArrayMesh" path="res://assets/models/terrain/sheet_sand.tres" id="1_usvtv"]
 

@@ -41,7 +41,8 @@ func _ready() -> void:
 		label.position = block.position + Vector3(0,-0.6,0.9)
 		add_child(label)
 	for frame in range(15): await get_tree().process_frame
-	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png("res://docs/terrain-models-preview.png")
-	print("MODELS CHECK OK: seven models, six closed faces, black bottoms, preview rendered")
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("res://docs/terrain-models-preview.png")
+	print("MODELS CHECK OK: seven models, six closed faces, black bottoms")
 	get_tree().quit()

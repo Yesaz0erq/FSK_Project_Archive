@@ -1,4 +1,4 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://bo56jtijjmsok"]
 
 [ext_resource type="ArrayMesh" path="res://assets/models/terrain/sheet_river.tres" id="1_l4pbk"]
 

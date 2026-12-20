@@ -1,8 +1,9 @@
-[gd_resource type="ShaderMaterial" format=3]
+[gd_resource type="ShaderMaterial" format=3 uid="uid://dsws3ka1xve5i"]
 
-[ext_resource type="Shader" path="res://assets/shaders/district_specimen.gdshader" id="1"]
-[ext_resource type="Texture2D" path="res://assets/terrain/specimen_marks.svg" id="2"]
+[ext_resource type="Shader" uid="uid://dm5pmdakxd5mn" path="res://assets/shaders/district_specimen.gdshader" id="1"]
+[ext_resource type="Texture2D" uid="uid://dx3afyh7xxw5j" path="res://assets/terrain/specimen_marks.svg" id="2"]
 
 [resource]
+render_priority = 0
 shader = ExtResource("1")
 shader_parameter/albedo_plates = ExtResource("2")

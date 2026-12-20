@@ -12,19 +12,15 @@ func _ready() -> void:
 			return
 		machines.append(image)
 	var items: Array[Image] = []
-	var files := DirAccess.get_files_at("res://assets/items")
-	files.sort()
-	for filename: String in files:
-		if not filename.ends_with(".svg"): continue
-		var image := Image.new()
-		var source := FileAccess.get_file_as_string("res://assets/items/" + filename)
-		if image.load_svg_from_string(source, 1.5) != OK:
-			push_error("Cannot rasterize %s" % filename)
-			get_tree().quit(1)
-			return
-		items.append(image)
-	var ok := _sheet(machines, 5, "res://docs/contact_sheet_machines.png", Color("17273b"))
-	ok = _sheet(items, 10, "res://docs/contact_sheet_items.png", Color("2a2328")) and ok
+	for id: String in Data.item_order:
+		var icon := Art.item(id)
+		assert(icon != null and icon.get_width() > 0)
+		items.append(icon.get_image())
+	var output := "res://docs"
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--output-dir="): output = arg.trim_prefix("--output-dir=")
+	var ok := _sheet(machines, 3, output.path_join("contact_sheet_machines.png"), Color("17273b"))
+	ok = _sheet(items, 4, output.path_join("contact_sheet_items.png"), Color("2a2328")) and ok
 	get_tree().quit(0 if ok else 1)
 
 func _sheet(images: Array[Image], columns: int, out: String, background: Color) -> bool:

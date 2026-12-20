@@ -1,4 +1,6 @@
-[gd_scene load_steps=2 format=3]
-[ext_resource type="Script" path="res://tests/life_growth_check.gd" id="1"]
-[node name="LifeGrowthCheck" type="Node"]
+[gd_scene format=3 uid="uid://b5jt315s5cje7"]
+
+[ext_resource type="Script" uid="uid://xaumtsm65oko" path="res://tests/life_growth_check.gd" id="1"]
+
+[node name="LifeGrowthCheck" type="Node" unique_id=594497927]
 script = ExtResource("1")

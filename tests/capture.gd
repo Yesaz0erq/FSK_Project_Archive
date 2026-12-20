@@ -25,9 +25,8 @@ func _ready() -> void:
 		if only == "title":
 			get_tree().quit()
 			return
-	Sim.new_game(2026)
+	Sim.new_game(2026, false, {"machine_frame": 12})
 	Sim.paused = true
-	Sim.inventory.life = 30
 	var plots := {}
 	for biome: String in Data.biome_order:
 		plots[biome] = FloraFixture.grow_starters(biome)
@@ -42,7 +41,7 @@ func _ready() -> void:
 		await get_tree().create_timer(1.5).timeout
 		await _capture_frame("game_" + biome)
 		game.view.select_cell(Vector2i(-1, -1))
-		game.hud.set_view_mode("ember" if biome == "volcano" else "life")
+		game.hud.set_view_mode("power" if biome == "volcano" else "cultivation")
 		game.view._set_hover(cell)
 		await get_tree().create_timer(0.35).timeout
 		await _capture_frame("view_" + biome)
@@ -54,10 +53,6 @@ func _ready() -> void:
 		await get_tree().create_timer(0.4).timeout
 		await _capture_frame("machine_codex")
 		game.pause_menu.close()
-		Sim.start_weather("desert", "sandstorm", 30.0)
-		if game.biome != "desert": await game.travel("desert")
-		await get_tree().create_timer(1.5).timeout
-		await _capture_frame("weather_desert")
 	print("CAPTURE DONE: ", output_directory)
 	get_tree().quit()
 

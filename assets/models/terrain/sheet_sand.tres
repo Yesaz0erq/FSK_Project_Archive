@@ -1,8 +1,8 @@
-[gd_resource type="ArrayMesh" format=4]
+[gd_resource type="ArrayMesh" format=4 uid="uid://c31aw6bc7vxu2"]
 
-[ext_resource type="Texture2D" path="res://assets/terrain/sheet_sand_top.png" id="1_fjywm"]
-[ext_resource type="Texture2D" path="res://assets/terrain/parcel_corner.svg" id="2_qwwhd"]
-[ext_resource type="Texture2D" path="res://assets/terrain/sheet_sand_side.svg" id="3_lbm48"]
+[ext_resource type="Texture2D" uid="uid://dno22q12n45ua" path="res://assets/terrain/sheet_sand_top.png" id="1_fjywm"]
+[ext_resource type="Texture2D" uid="uid://cajrx3i1ptawt" path="res://assets/terrain/parcel_corner.svg" id="2_qwwhd"]
+[ext_resource type="Texture2D" uid="uid://bxyoe2nibtgcg" path="res://assets/terrain/sheet_sand_side.svg" id="3_lbm48"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_v7sot"]
 resource_name = "sheet_sand_top"

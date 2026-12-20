@@ -1,4 +1,4 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://cnlcxq81obup7"]
 
 [ext_resource type="ArrayMesh" path="res://assets/models/terrain/sheet_burnt.tres" id="1_esj4x"]
 

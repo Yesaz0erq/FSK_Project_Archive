@@ -1,8 +1,8 @@
-[gd_resource type="ArrayMesh" format=4]
+[gd_resource type="ArrayMesh" format=4 uid="uid://uo06bnsxs8ca"]
 
-[ext_resource type="Texture2D" path="res://assets/terrain/sheet_burnt_top.png" id="1_tx6bp"]
-[ext_resource type="Texture2D" path="res://assets/terrain/parcel_corner.svg" id="2_mmlms"]
-[ext_resource type="Texture2D" path="res://assets/terrain/sheet_burnt_side.svg" id="3_ra5tg"]
+[ext_resource type="Texture2D" uid="uid://bcnnv0mo7pbcj" path="res://assets/terrain/sheet_burnt_top.png" id="1_tx6bp"]
+[ext_resource type="Texture2D" uid="uid://cajrx3i1ptawt" path="res://assets/terrain/parcel_corner.svg" id="2_mmlms"]
+[ext_resource type="Texture2D" uid="uid://pde5rosflgfg" path="res://assets/terrain/sheet_burnt_side.svg" id="3_ra5tg"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_lawn1"]
 resource_name = "sheet_burnt_top"

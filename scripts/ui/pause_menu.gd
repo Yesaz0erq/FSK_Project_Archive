@@ -85,6 +85,11 @@ func close() -> void:
 	set_process(false)
 	hide()
 
+func _exit_tree() -> void:
+	if active:
+		Sim.paused = _was_paused
+		active = false
+
 func _input(event: InputEvent) -> void:
 	if not active or Settings.is_open(): return
 	if event is InputEventKey:
@@ -156,7 +161,7 @@ func _build_codex() -> void:
 	_codex_info.add_theme_constant_override("separation", 12)
 	detail_scroll.add_child(_codex_info)
 	page.add_child(HSeparator.new())
-	var life := UITheme.label(_caption("投放第 1 点后有 5 秒追加第 2 点。投入第 2 点后，有 10 秒追加第 3 点。定型后再生长 10 秒。", "Plant 1 Life. Add the second within 5s, then the third within 10s, to change the outcome. Each final form grows for 10s."), 15, UITheme.MUTED)
+	var life := UITheme.label(_caption("在空地放置机器框架后，注入永恒或静默开启 5 秒追加窗口（每项上限 1，满 1恒+1静直接进入成型），窗口结束进入 5 秒成型读条。三台机器均在潮汐后按四邻结算。", "Place a Machine Frame and inject Eternity/Silence to open a 5s addition window (capped at 1 each; 1+1 skips the remaining window), then wait 5s for forming. All three machines settle after each tide over 4 cardinal neighbors."), 15, UITheme.MUTED)
 	life.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	page.add_child(life)
 
@@ -193,24 +198,23 @@ func _show_machine(id: String) -> void:
 	var right := _preview_button(controls, "▶", _caption("向右转", "Rotate right"))
 	right.pressed.connect(_turn_preview.bind(1))
 	_codex_info.add_child(UITheme.label(str(machine.name), 30, UITheme.BRASS, true))
-	var description := UITheme.label(tr(str(machine.description)), 17)
+	var description := UITheme.label(str(machine.description), 17)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_codex_info.add_child(description)
 	_codex_info.add_child(HSeparator.new())
 	_codex_info.add_child(UITheme.label(_caption("操作部署", "Deployment"), 18, UITheme.JADE))
 	var method: Dictionary = machine.get("deployment", {})
-	var details := UITheme.label(tr(str(method.instructions)), 16)
+	var details := UITheme.label(str(method.instructions), 16)
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_codex_info.add_child(details)
 	var support := int(machine.support)
-	var site := _caption("支撑 ≥ %d" % support, "Support ≥ %d" % support)
-	if machine.has("site_life_min"):
-		site += _caption(" · 落点生灵浓度 ≥ %d", " · Site Life ≥ %d") % int(machine.site_life_min)
-	var energy := _caption("自体供能", "Self-powered") if machine.supply == "self" else _caption("潮汐供能", "Tide-powered")
-	_codex_info.add_child(UITheme.label("%s · %s" % [machine.tier, energy], 15, UITheme.JADE))
+	var site := _caption("落点要求：支撑 ≥ %d" % support, "Site: Support ≥ %d" % support)
+	var energy := _caption("能量供能（随潮汐结算）", "Energy-powered (tidal settlement)") if machine.supply == "energy" else _caption("潮汐供能", "Tide-powered")
+	var recipe := _caption("配比：%d 永恒 + %d 静默", "Ratio: %d Eternity + %d Silence") % [int(method.get("eternity", 0)), int(method.get("silence", 0))]
+	_codex_info.add_child(UITheme.label("%s · %s · %s" % [machine.tier, energy, recipe], 15, UITheme.JADE))
 	_codex_info.add_child(UITheme.label(site, 15))
 	var reach := _caption("上下左右四格", "4 cardinal neighbors") if machine.area == "adjacent" else _caption("周围八格", "8 surrounding neighbors")
-	var work := UITheme.label(_caption("作用范围：%s。范围内至少有一格生灵浓度 ≥ 0 时可工作。", "Range: %s. Requires at least one neighbor with Life concentration ≥ 0.") % reach, 15, UITheme.MUTED)
+	var work := UITheme.label(reach + " · " + tr("Tide settlement"), 15, UITheme.MUTED)
 	work.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_codex_info.add_child(work)
 	UITheme.reveal(_codex_info, 0.18)

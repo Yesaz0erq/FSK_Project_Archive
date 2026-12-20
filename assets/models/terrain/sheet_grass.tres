@@ -1,8 +1,8 @@
-[gd_resource type="ArrayMesh" format=4]
+[gd_resource type="ArrayMesh" format=4 uid="uid://by6i5ihnh6dny"]
 
-[ext_resource type="Texture2D" path="res://assets/terrain/sheet_grass_top.png" id="1_s48jt"]
-[ext_resource type="Texture2D" path="res://assets/terrain/parcel_corner.svg" id="2_kl1bg"]
-[ext_resource type="Texture2D" path="res://assets/terrain/sheet_grass_side.svg" id="3_j2a1n"]
+[ext_resource type="Texture2D" uid="uid://yanu7dwwwtij" path="res://assets/terrain/sheet_grass_top.png" id="1_s48jt"]
+[ext_resource type="Texture2D" uid="uid://cajrx3i1ptawt" path="res://assets/terrain/parcel_corner.svg" id="2_kl1bg"]
+[ext_resource type="Texture2D" uid="uid://tvui05x1ho0v" path="res://assets/terrain/sheet_grass_side.svg" id="3_j2a1n"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_t2ke0"]
 resource_name = "sheet_grass_top"

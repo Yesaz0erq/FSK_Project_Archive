@@ -1,8 +1,8 @@
-[gd_resource type="ArrayMesh" format=4]
+[gd_resource type="ArrayMesh" format=4 uid="uid://bukq6m2exvgkp"]
 
-[ext_resource type="Texture2D" path="res://assets/terrain/sheet_river_low_top.png" id="1_td03u"]
-[ext_resource type="Texture2D" path="res://assets/terrain/parcel_corner.svg" id="2_8r4sq"]
-[ext_resource type="Texture2D" path="res://assets/terrain/sheet_riverbed_side.svg" id="3_5bj06"]
+[ext_resource type="Texture2D" uid="uid://bvddnr6gpde31" path="res://assets/terrain/sheet_river_low_top.png" id="1_td03u"]
+[ext_resource type="Texture2D" uid="uid://cajrx3i1ptawt" path="res://assets/terrain/parcel_corner.svg" id="2_8r4sq"]
+[ext_resource type="Texture2D" uid="uid://bofhp4xxwgxic" path="res://assets/terrain/sheet_riverbed_side.svg" id="3_5bj06"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_q16q5"]
 resource_name = "sheet_river_low_top"

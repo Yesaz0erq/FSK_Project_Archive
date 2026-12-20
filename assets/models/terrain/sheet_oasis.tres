@@ -1,8 +1,8 @@
-[gd_resource type="ArrayMesh" format=4]
+[gd_resource type="ArrayMesh" format=4 uid="uid://c7440t2l2mi3t"]
 
-[ext_resource type="Texture2D" path="res://assets/terrain/sheet_oasis_top.png" id="1_csa0h"]
-[ext_resource type="Texture2D" path="res://assets/terrain/parcel_corner.svg" id="2_8lvv4"]
-[ext_resource type="Texture2D" path="res://assets/terrain/sheet_oasis_side.svg" id="3_7cvir"]
+[ext_resource type="Texture2D" uid="uid://chsxc4m5vode0" path="res://assets/terrain/sheet_oasis_top.png" id="1_csa0h"]
+[ext_resource type="Texture2D" uid="uid://cajrx3i1ptawt" path="res://assets/terrain/parcel_corner.svg" id="2_8lvv4"]
+[ext_resource type="Texture2D" uid="uid://cu56ktnroo4gl" path="res://assets/terrain/sheet_oasis_side.svg" id="3_7cvir"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_xhv78"]
 resource_name = "sheet_oasis_top"

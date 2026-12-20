@@ -37,3 +37,13 @@ func set_finish(tint: Color) -> void:
 		_finishes[tint] = finish
 	for part in _meshes:
 		part.material_override = _finishes.get(tint)
+
+static func growth_model(g: Dictionary, props: Node3D) -> MeshInstance3D:
+	var model := MeshInstance3D.new()
+	var kind: String = g.line if g.level == 0 else g.species
+	model.name = kind
+	model.mesh = props.plot_mesh(kind)
+	var size_factor: float = [1.0, .62, .81, 1.0][g.level]
+	if kind == "life_power_fern": size_factor *= .69
+	model.scale = Vector3.ONE * size_factor
+	return model

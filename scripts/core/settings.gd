@@ -5,8 +5,6 @@ var language: String = "zh_CN"
 var fullscreen: bool = false
 var vsync: bool = true
 var camera_speed: float = 1.0
-var starting_money: int = 400
-var starting_energy: float = 60.0
 var autosave_seconds: float = 120.0
 var tide_seconds: float = 30.0
 const ArchiveMark := preload("res://scripts/ui/archive_mark.gd")
@@ -21,8 +19,6 @@ func _ready() -> void:
 		fullscreen = bool(cfg.get_value("game", "fullscreen", false))
 		vsync = bool(cfg.get_value("game", "vsync", true))
 		camera_speed = clampf(float(cfg.get_value("game", "camera_speed", 1.0)), 0.25, 3.0)
-		starting_money = clampi(int(cfg.get_value("game", "starting_money", 400)), 0, 100000)
-		starting_energy = clampf(float(cfg.get_value("game", "starting_energy", 60.0)), 0, 400)
 		autosave_seconds = clampf(float(cfg.get_value("game", "autosave_seconds", 120.0)), 0, 3600)
 		tide_seconds = clampf(float(cfg.get_value("game", "tide_seconds", 30.0)), 0, 3600)
 	var translation := Translation.new()
@@ -33,7 +29,13 @@ func _ready() -> void:
 	apply_display()
 
 func apply_display() -> void:
+	var changed_language := TranslationServer.get_locale() != language
 	TranslationServer.set_locale(language)
+	# Settings starts before Data. Later language switches also refresh live game data.
+	if changed_language and Data.is_node_ready():
+		Data.reload()
+		Land._cache.clear()
+		Sim._refresh_machine_statuses()
 	DisplayServer.window_set_title(tr("Project Archive"))
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen else DisplayServer.WINDOW_MODE_WINDOWED)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync else DisplayServer.VSYNC_DISABLED)
@@ -118,7 +120,6 @@ func open() -> void:
 	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(tabs)
 	var display := _settings_tab(tabs, "Display and controls")
-	var world := _settings_tab(tabs, "New world")
 	var timing := _settings_tab(tabs, "Simulation")
 	tabs.tab_changed.connect(func(index: int) -> void: UITheme.reveal(tabs.get_tab_control(index), 0.18))
 	var language_row := HBoxContainer.new()
@@ -142,8 +143,6 @@ func open() -> void:
 	display.add_child(sync)
 	display.add_child(HSeparator.new())
 	var speed := _number(display, "Camera speed", camera_speed, 0.25, 3, 0.25)
-	var funds := _number(world, "Starting funds (new games)", starting_money, 0, 100000, 10)
-	var power := _number(world, "Starting energy (new games)", starting_energy, 0, 400, 5)
 	var autosave := _number(timing, "Autosave seconds (0 = off)", autosave_seconds, 0, 3600, 10)
 	var tide := _number(timing, "Tide interval (0 = manual)", tide_seconds, 0, 3600, 10)
 	var row := HBoxContainer.new()
@@ -168,20 +167,18 @@ func open() -> void:
 		fullscreen = full.button_pressed
 		vsync = sync.button_pressed
 		camera_speed = speed.value
-		starting_money = int(funds.value)
-		starting_energy = power.value
 		autosave_seconds = autosave.value
 		tide_seconds = tide.value
 		var cfg := ConfigFile.new()
-		for key in ["language", "fullscreen", "vsync", "camera_speed", "starting_money", "starting_energy", "autosave_seconds", "tide_seconds"]:
+		for key in ["language", "fullscreen", "vsync", "camera_speed", "autosave_seconds", "tide_seconds"]:
 			cfg.set_value("game", key, get(key))
 		cfg.save(PATH)
 		apply_display()
 		close.call()
 		if changed_language:
-			Data.reload()
-			Land._cache.clear()
 			get_tree().reload_current_scene.call_deferred()
+		elif Sim.running:
+			Sim.stats_changed.emit()
 	)
 	window.popup_centered(_dialog_size(Vector2i(660, 490)))
 	UITheme.reveal(box, 0.19)
@@ -211,7 +208,7 @@ func open_glossary() -> void:
 	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	page.add_child(columns)
 	var index_scroll := ScrollContainer.new()
-	index_scroll.custom_minimum_size.x = 166
+	index_scroll.custom_minimum_size.x = 196 if language == "en" else 166
 	index_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	columns.add_child(index_scroll)
 	var index := VBoxContainer.new()
@@ -234,7 +231,8 @@ func open_glossary() -> void:
 	definition.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	definition.add_theme_constant_override("line_spacing", 7)
 	detail.add_child(definition)
-	var glossary: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/glossary.json"))
+	var translations: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/glossary.json"))
+	var glossary: Dictionary = translations.get(language, translations.en)
 	var entries := ButtonGroup.new()
 	for term: String in glossary:
 		var entry := Button.new()

@@ -2,15 +2,14 @@ extends CanvasLayer
 ## In-game interface. Built in code so every number comes straight from Sim / Land / Data.
 
 signal travel_requested(biome: String)
+signal save_requested
+signal load_requested
 signal menu_requested
-signal life_placement_requested(cell: Vector2i)
+signal plot_action_requested(action: String, cell: Vector2i)
 
 var view: Node3D                       # current BiomeView (set by game.gd)
 var biome: String = "forest"
-var build_type: String = ""
 var _root: Control
-var _money: Label
-var _rep: Label
 var _tide_text: Label
 var _tide_bar_holder: Control
 var _clock: Label
@@ -22,36 +21,46 @@ var _stats_panel: Control
 var _tools_panel: Control
 var _biome_buttons: Dictionary = {}
 var _inv_box: VBoxContainer
+var _canister_preview: Label
 var _inspect_box: VBoxContainer
-var _orders_box: VBoxContainer
 var _tabs: TabContainer
-var _build_bar: HBoxContainer
-var _build_cards: Dictionary = {}
+var _inspect_toggle: Button
 var _view_buttons: Dictionary = {}
 var _toast_box: VBoxContainer
 var _title_card: VBoxContainer
 var _biome_name: Label
 var _biome_subtitle: Label
-var _weather_label: Label
 var _hint: Label
 var _legend: VBoxContainer
 var _inspect_dirty: bool = true
 var _inspect_timer: float = 0.0
 var _last_inspect_cell := Vector2i(-2, -2)
+var _tutorial_guided := false
+var _inspect_collapsed := false
+var _inspect_idle := 0.0
 
 const ArchiveMark := preload("res://scripts/ui/archive_mark.gd")
+const INSPECT_AUTO_COLLAPSE_SECONDS := 3.0
+const INSPECT_LEFT := -396.0
+const INSPECT_RIGHT := -16.0
+const INSPECT_COLLAPSED_LEFT := 20.0
+const INSPECT_COLLAPSED_RIGHT := 400.0
 var _title_motion: Tween
 var _tide_motion: Tween
 var _inventory_rows: Dictionary = {}
 var _inventory_queued := false
-var _orders_queued := false
-var _order_rows: Array[Dictionary] = []
 var _last_clock_second := -1
 var _pantry_scroll: ScrollContainer
 var _detail_motion: Tween
+var _inspect_slide: Tween
 var _detail_height := -1.0
 
-const VIEW_MODES := [["none", "Normal"], ["life", "生灵"], ["ember", "余烬"], ["silence", "静默"], ["eternity", "永恒"], ["temperature", "Temp"], ["effects", "Effects"]]
+const VIEW_MODES := [
+	["none", "Normal"],
+	["cultivation", "Cultivation"],
+	["power", "Power"],
+	["support", "Support"],
+]
 
 func _ready() -> void:
 	layer = 5
@@ -67,19 +76,30 @@ func _ready() -> void:
 	_build_toasts()
 	for i in _root.get_child_count():
 		var part: Control = _root.get_child(i)
-		if part != _title_card: UITheme.reveal(part, 0.3, 0.04 * i)
+		if part != _title_card and part != _inspect_toggle: UITheme.reveal(part, 0.3, 0.04 * i)
 	Sim.inventory_changed.connect(_on_inventory_changed)
 	Sim.stats_changed.connect(_refresh_top)
-	Sim.orders_changed.connect(_queue_orders)
-	Sim.machines_changed.connect(func(_b: String) -> void: _inspect_dirty = true)
-	Sim.weather_changed.connect(func(_b: String) -> void: _refresh_biome_tabs())
+	Sim.machines_changed.connect(_on_machines_changed)
+	Sim.cultivations_changed.connect(_on_board_changed)
+	Sim.frames_changed.connect(_on_board_changed)
 	Sim.toast.connect(show_toast)
-	Sim.growth_changed.connect(func(_b: String) -> void: _inspect_dirty = true)
-	Land.tide_started.connect(func(edge: int) -> void: show_toast(tr("Tide arriving: %s") % [tr(["West", "East", "North", "South"][edge])], UITheme.BRASS))
-	Land.parcels_changed.connect(func(b: String) -> void: if b == biome: _inspect_dirty = true)
+	Land.tide_started.connect(_on_tide_started)
+	Land.parcels_changed.connect(_on_parcels_changed)
 	_refresh_inventory()
 	_refresh_top()
-	_refresh_orders()
+
+func _on_machines_changed(_b: String) -> void:
+	_inspect_dirty = true
+	_refresh_biome_tabs()
+
+func _on_board_changed(_b: String) -> void:
+	_inspect_dirty = true
+
+func _on_tide_started(edge: int) -> void:
+	show_toast(tr("Tide arriving: %s") % [tr(["West", "East", "North", "South"][edge])], UITheme.BRASS)
+
+func _on_parcels_changed(b: String) -> void:
+	if b == biome: _inspect_dirty = true
 
 # ================================================================ layout
 func _panel(parent: Control) -> PanelContainer:
@@ -101,12 +121,10 @@ func _build_top_bar() -> void:
 	var logo := VBoxContainer.new()
 	logo.add_theme_constant_override("separation", -4)
 	logo.add_child(UITheme.label(tr("Project Archive"), 22, UITheme.CREAM, true))
-	_clock = UITheme.label(tr("Day 1 · 00:00"), 12, UITheme.MUTED)
+	_clock = UITheme.label(tr("Day %d · %02d:%02d") % [1, 6, 0], 12, UITheme.MUTED)
 	logo.add_child(_clock)
 	h.add_child(logo)
 	h.add_child(VSeparator.new())
-	_money = _stat(h, tr("Funds"), "¤ 0", UITheme.BRASS)
-	_rep = _stat(h, tr("Reputation"), "0", Color("e49aa8"))
 	var ev := VBoxContainer.new()
 	ev.add_theme_constant_override("separation", 2)
 	ev.add_child(UITheme.label(tr("Tide"), 11, UITheme.MUTED))
@@ -132,14 +150,12 @@ func _build_top_bar() -> void:
 	dock.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	dock.offset_left = -255
 	dock.offset_right = 255
-	dock.offset_top = -115
+	dock.offset_top = -92
 	dock.offset_bottom = -42
 	dock.add_theme_stylebox_override("panel", UITheme.frame(UITheme.BG, 9))
-	var bv := VBoxContainer.new()
-	dock.add_child(bv)
-	bv.add_theme_constant_override("separation", 2)
 	var bh := HBoxContainer.new()
 	bh.add_theme_constant_override("separation", 5)
+	dock.add_child(bh)
 	for i in range(Data.biome_order.size()):
 		var id: String = Data.biome_order[i]
 		var b := Button.new()
@@ -152,12 +168,6 @@ func _build_top_bar() -> void:
 		b.pressed.connect(func() -> void: travel_requested.emit(id))
 		bh.add_child(b)
 		_biome_buttons[id] = b
-	bv.add_child(bh)
-	_weather_label = UITheme.label("", 12, UITheme.MUTED)
-	_weather_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	bv.add_child(_weather_label)
-	_weather_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_weather_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	var tools_panel := _panel(_root)
 	_tools_panel = tools_panel
 	tools_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
@@ -170,7 +180,7 @@ func _build_top_bar() -> void:
 	var tools_row := HBoxContainer.new()
 	tools_row.add_theme_constant_override("separation", 4)
 	tools_panel.add_child(tools_row)
-	for s2: Array in [[tr("Tide"), "tide"], ["术语", "glossary"], [tr("Settings"), "settings"], [tr("Save"), "save"], [tr("Load"), "load"], [tr("Menu"), "menu"]]:
+	for s2: Array in [[tr("Tide"), "tide"], [tr("Glossary"), "glossary"], [tr("Settings"), "settings"], [tr("Save"), "save"], [tr("Load"), "load"], [tr("Menu"), "menu"]]:
 		var b := Button.new()
 		b.text = s2[0]
 		b.focus_mode = Control.FOCUS_NONE
@@ -183,11 +193,17 @@ func _build_top_bar() -> void:
 		_tool_buttons[action] = b
 
 func set_tutorial_guidance(guided: bool) -> void:
-	# Keep the clock and menu accessible while the world-space prompts own planting.
+	_tutorial_guided = guided
 	for panel: Control in _root.get_children():
-		panel.visible = not guided or panel == _stats_panel or panel == _tools_panel
+		if panel == _tabs:
+			panel.visible = not guided and not _inspect_collapsed
+		elif panel == _inspect_toggle:
+			panel.visible = not guided and _inspect_collapsed
+		else:
+			panel.visible = not guided or panel == _stats_panel or panel == _tools_panel
 	for action: String in _tool_buttons:
 		_tool_buttons[action].visible = action == "menu" or (not guided and action not in ["save", "load"])
+	if not guided: _inspect_idle = 0.0
 	_refresh_top()
 
 func set_tutorial_time_locked(locked: bool) -> void:
@@ -202,20 +218,10 @@ func time_control_at(point: Vector2) -> bool:
 			return true
 	return false
 
-func _stat(parent: Control, caption: String, value: String, color: Color) -> Label:
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 0)
-	v.add_child(UITheme.label(caption, 11, UITheme.MUTED))
-	var l := UITheme.label(value, 22, color, true)
-	v.add_child(l)
-	v.custom_minimum_size = Vector2(88, 0)
-	parent.add_child(v)
-	return l
-
 func _build_left() -> void:
 	var p := _panel(_root)
 	p.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	p.offset_left = 16; p.offset_right = 254; p.offset_top = 104; p.offset_bottom = 104
+	p.offset_left = 16; p.offset_right = 276; p.offset_top = 104; p.offset_bottom = 104
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
 	p.add_child(v)
@@ -229,31 +235,37 @@ func _build_left() -> void:
 	v.add_child(sc)
 	_inv_box = VBoxContainer.new()
 	_inv_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_inv_box.add_theme_constant_override("separation", 2)
+	_inv_box.add_theme_constant_override("separation", 3)
 	sc.add_child(_inv_box)
+	v.add_child(HSeparator.new())
+	_canister_preview = UITheme.label("", 12, UITheme.JADE)
+	_canister_preview.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_canister_preview.custom_minimum_size = Vector2(220, 0)
+	v.add_child(_canister_preview)
+
 	var overlay_panel := _panel(_root)
 	overlay_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	overlay_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	overlay_panel.offset_left = 16
-	overlay_panel.offset_right = 254
-	overlay_panel.offset_top = -190
+	overlay_panel.offset_right = 276
+	overlay_panel.offset_top = -184
 	overlay_panel.offset_bottom = -42
 	var overlay := VBoxContainer.new()
 	overlay.add_theme_constant_override("separation", 7)
 	overlay_panel.add_child(overlay)
 	overlay.add_child(UITheme.label(tr("Land view  (V)"), 16, UITheme.JADE, true))
 	var g := GridContainer.new()
-	g.columns = 4
-	g.add_theme_constant_override("h_separation", 3)
-	g.add_theme_constant_override("v_separation", 3)
+	g.columns = 2
+	g.add_theme_constant_override("h_separation", 4)
+	g.add_theme_constant_override("v_separation", 4)
 	for mode: Array in VIEW_MODES:
 		var b := Button.new()
 		b.text = tr(mode[1])
 		b.toggle_mode = true
 		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.add_theme_font_size_override("font_size", 12)
 		var id: String = mode[0]
-		if Data.elements.has(id): b.add_theme_color_override("font_color", Color(str(Data.elements[id].color)).lightened(0.2))
 		UITheme.button_motion(b)
 		b.pressed.connect(func() -> void: set_view_mode(id))
 		g.add_child(b)
@@ -269,34 +281,72 @@ func _build_right() -> void:
 	_tabs = TabContainer.new()
 	_root.add_child(_tabs)
 	_tabs.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_tabs.offset_left = -374; _tabs.offset_right = -16; _tabs.offset_top = 104; _tabs.offset_bottom = 400
+	_tabs.offset_left = INSPECT_LEFT; _tabs.offset_right = INSPECT_RIGHT; _tabs.offset_top = 104; _tabs.offset_bottom = 420
 	var s1 := ScrollContainer.new()
 	s1.name = tr("Plot")
 	s1.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_inspect_box = VBoxContainer.new()
 	_inspect_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_inspect_box.add_theme_constant_override("separation", 5)
+	_inspect_box.add_theme_constant_override("separation", 6)
 	s1.add_child(_inspect_box)
 	_tabs.add_child(s1)
-	var s2 := ScrollContainer.new()
-	s2.name = tr("Orders")
-	s2.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_orders_box = VBoxContainer.new()
-	_orders_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_orders_box.add_theme_constant_override("separation", 8)
-	s2.add_child(_orders_box)
-	_tabs.add_child(s2)
-	_tabs.tab_changed.connect(func(i: int) -> void:
-		UITheme.reveal(_tabs.get_tab_control(i), 0.2)
-		_fit_details())
+	_inspect_toggle = Button.new()
+	_inspect_toggle.text = "◀ " + tr("Plot")
+	_inspect_toggle.focus_mode = Control.FOCUS_NONE
+	_inspect_toggle.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_inspect_toggle.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_inspect_toggle.offset_left = INSPECT_RIGHT
+	_inspect_toggle.offset_right = INSPECT_RIGHT
+	_inspect_toggle.offset_top = 104
+	_inspect_toggle.offset_bottom = 140
+	_inspect_toggle.custom_minimum_size = Vector2(88, 36)
+	UITheme.button_motion(_inspect_toggle)
+	_inspect_toggle.pressed.connect(show_inspector)
+	_inspect_toggle.hide()
+	_root.add_child(_inspect_toggle)
 	_root.resized.connect(_fit_details)
 	_inspect_box.minimum_size_changed.connect(_fit_details, CONNECT_DEFERRED)
-	_orders_box.minimum_size_changed.connect(_fit_details, CONNECT_DEFERRED)
+
+func show_inspector() -> void:
+	_inspect_idle = 0.0
+	_inspect_dirty = true
+	if not _inspect_collapsed: return
+	_inspect_collapsed = false
+	if _tutorial_guided: return
+	_inspect_toggle.hide()
+	if _tabs.has_meta(&"reveal"):
+		var rev: Tween = _tabs.get_meta(&"reveal")
+		if rev: rev.kill()
+	if _inspect_slide: _inspect_slide.kill()
+	_tabs.show()
+	_inspect_slide = _tabs.create_tween().set_parallel(true).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+	_inspect_slide.tween_property(_tabs, "offset_left", INSPECT_LEFT, 0.22)
+	_inspect_slide.tween_property(_tabs, "offset_right", INSPECT_RIGHT, 0.22)
+	_inspect_slide.tween_property(_tabs, "modulate:a", 1.0, 0.18)
+
+func collapse_inspector() -> void:
+	if _inspect_collapsed: return
+	_inspect_collapsed = true
+	if _tutorial_guided: return
+	if _tabs.has_meta(&"reveal"):
+		var rev: Tween = _tabs.get_meta(&"reveal")
+		if rev: rev.kill()
+	if _inspect_slide: _inspect_slide.kill()
+	_inspect_slide = _tabs.create_tween().set_parallel(true).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_IN)
+	_inspect_slide.tween_property(_tabs, "offset_left", INSPECT_COLLAPSED_LEFT, 0.24)
+	_inspect_slide.tween_property(_tabs, "offset_right", INSPECT_COLLAPSED_RIGHT, 0.24)
+	_inspect_slide.tween_property(_tabs, "modulate:a", 0.0, 0.2)
+	_inspect_slide.chain().tween_callback(_finish_collapse)
+
+func _finish_collapse() -> void:
+	if _inspect_collapsed and not _tutorial_guided:
+		_tabs.hide()
+		_inspect_toggle.show()
+		UITheme.reveal(_inspect_toggle, 0.16)
 
 func _fit_details() -> void:
-	var content := _orders_box if _tabs.current_tab == 1 else _inspect_box
-	var target := content.get_combined_minimum_size().y + 70.0
-	var height := clampf(target, 148.0, _root.size.y - 146.0)
+	var target := _inspect_box.get_combined_minimum_size().y + 72.0
+	var height := clampf(target, 160.0, _root.size.y - 146.0)
 	if is_equal_approx(height, _detail_height): return
 	_detail_height = height
 	if _detail_motion: _detail_motion.kill()
@@ -305,30 +355,30 @@ func _fit_details() -> void:
 
 func _build_bottom() -> void:
 	_hint = UITheme.label("", 14, UITheme.MUTED)
-	set_life_armed(false)
+	set_hint_text()
 	_hint.add_theme_stylebox_override("normal", UITheme.box(Color("101b2cf2"), UITheme.BORDER, 3, 1, 4))
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	_hint.offset_left = -360
-	_hint.offset_right = 360
+	_hint.offset_left = -410
+	_hint.offset_right = 410
 	_hint.offset_top = -28
 	_hint.offset_bottom = -4
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_hint)
 
-func set_life_armed(armed: bool) -> void:
+func set_hint_text(custom: String = "") -> void:
+	if custom != "":
+		_hint.text = custom
+		return
 	var zh := Settings.language == "zh_CN"
-	if armed:
-		_hint.text = "已选中生灵点 · 左键连续投放 · 右键取消" if zh else "Life selected · Left-click plots to plant · Right-click to cancel"
-	else:
-		_hint.text = "按住右键打开轮盘 · 在生灵点分区松开即可选取" if zh else "Hold right-click to open the wheel · Release over Life to select it"
+	_hint.text = "按住右键打开轮盘：清理附着物 · 播撒生灵/余烬 · 放置机架 · 注入永恒/静默 · 铲除/拆除" if zh else "Hold right-click for wheel: Clear · Plant Life/Ember · Place Frame · Inject Eternity/Silence · Dismantle"
 
 func _build_toasts() -> void:
 	_toast_box = VBoxContainer.new()
 	_toast_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_toast_box.offset_top = 100
-	_toast_box.offset_left = -220
-	_toast_box.offset_right = 220
+	_toast_box.offset_left = -240
+	_toast_box.offset_right = 240
 	_toast_box.alignment = BoxContainer.ALIGNMENT_BEGIN
 	_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_toast_box)
@@ -360,25 +410,19 @@ func _on_inventory_changed() -> void:
 func _apply_inventory() -> void:
 	_inventory_queued = false
 	_refresh_inventory()
-	_refresh_order_counts()
 	_inspect_dirty = true
-
-func _queue_orders() -> void:
-	if _orders_queued: return
-	_orders_queued = true
-	_refresh_orders.call_deferred()
 
 func set_biome(id: String, new_view: Node3D) -> void:
 	biome = id
 	view = new_view
 	view.hovered.connect(func(_c: Vector2i) -> void:
 		if _inspect_cell() != _last_inspect_cell: _inspect_dirty = true)
-	if build_type != "": view.set_build_type(build_type)
 	var mode: String = "none"
 	for k: String in _view_buttons:
 		if _view_buttons[k].button_pressed: mode = k
-	if build_type == "": view.set_overlay(mode)
+	view.set_overlay(mode)
 	_refresh_biome_tabs()
+	_last_inspect_cell = Vector2i(-2, -2)
 	_inspect_dirty = true
 	var sub: String = str(Data.biomes[id].get("subtitle", ""))
 	_biome_name.text = Data.biome_name(id)
@@ -397,17 +441,8 @@ func _refresh_biome_tabs() -> void:
 		b.button_pressed = id == biome
 		var n: int = Sim.machines_in(id).size()
 		b.text = "%s (%d)" % [Data.biome_name(id), n]
-	var w: Dictionary = Sim.weather.get(biome, {})
-	if w.is_empty():
-		_weather_label.text = tr("Weather: calm")
-	else:
-		var eff: Dictionary = Data.effects[w.effect]
-		_weather_label.text = tr("Weather: %s (%ds) — %s") % [eff.name, int(w.remaining), eff.description]
-	_weather_label.tooltip_text = _weather_label.text
 
 func _refresh_top() -> void:
-	_money.text = "¤ %d" % Sim.money
-	_rep.text = "%d" % Sim.reputation
 	var zh := Settings.language == "zh_CN"
 	var ratio := 0.0
 	if not Land.tide_state.is_empty():
@@ -431,46 +466,56 @@ func _refresh_top() -> void:
 		_speed_buttons[sp].set_pressed_no_signal(active)
 	_refresh_biome_tabs()
 
+static func _fmt_pct(value: float) -> String:
+	var rounded := snappedf(value, 0.1)
+	if is_equal_approx(rounded, roundf(rounded)):
+		return "%d%%" % int(roundf(rounded))
+	return "%.1f%%" % rounded
+
 func _refresh_inventory() -> void:
-	var empty := _inv_box.get_node_or_null("Empty")
-	for id: String in Data.items:
+	for id: String in Data.item_order:
 		var count: int = Sim.count(id)
 		var row: HBoxContainer = _inventory_rows.get(id)
-		if count <= 0:
-			if row:
-				_inv_box.remove_child(row)
-				row.queue_free()
-				_inventory_rows.erase(id)
-			continue
 		if not row:
 			row = HBoxContainer.new()
 			row.add_theme_constant_override("separation", 8)
+			row.tooltip_text = str(Data.items[id].get("description", ""))
 			var icon := TextureRect.new()
 			icon.texture = Art.item(id)
-			icon.custom_minimum_size = Vector2(24, 24)
+			icon.custom_minimum_size = Vector2(22, 22)
 			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			row.add_child(icon)
-			var name_l := UITheme.label(Data.item_name(id), 14)
+			var name_l := UITheme.label(Data.item_name(id), 13)
+			name_l.name = "ItemName"
 			name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			row.add_child(name_l)
-			var quantity := UITheme.label("", 15, UITheme.BRASS)
+			var quantity := UITheme.label("", 14, UITheme.BRASS)
 			quantity.name = "Quantity"
 			row.add_child(quantity)
 			_inv_box.add_child(row)
 			_inventory_rows[id] = row
 		var quantity: Label = row.get_node("Quantity")
-		if quantity.text != str(count):
-			quantity.text = str(count)
-			UITheme.reveal(quantity, 0.22)
-	if _inventory_rows.is_empty() and empty == null:
-		empty = UITheme.label(tr("Empty larder."), 13, UITheme.MUTED)
-		empty.name = "Empty"
-		_inv_box.add_child(empty)
-	elif not _inventory_rows.is_empty() and empty:
-		_inv_box.remove_child(empty)
-		empty.queue_free()
-	_pantry_scroll.custom_minimum_size.y = minf(360, maxi(1, _inventory_rows.size()) * 27)
+		var name_l: Label = row.get_node("ItemName")
+		var next_text := str(count)
+		name_l.add_theme_color_override("font_color", UITheme.CREAM if count > 0 else UITheme.MUTED)
+		quantity.add_theme_color_override("font_color", Data.item_color(id).lightened(0.15) if count > 0 else UITheme.MUTED)
+		if quantity.text != next_text:
+			quantity.text = next_text
+			if count > 0: UITheme.reveal(quantity, 0.22)
+	_pantry_scroll.custom_minimum_size.y = minf(260.0, maxi(1, _inventory_rows.size()) * 27.0)
+	var zh := Settings.language == "zh_CN"
+	var latest := Sim.latest_canister()
+	if latest.is_empty():
+		_canister_preview.text = "最近产出：暂无能量罐" if zh else "Latest canister: None"
+		_canister_preview.add_theme_color_override("font_color", UITheme.MUTED)
+	else:
+		var cname := Data.item_name(str(latest.get("item", "mixed_canister")))
+		var lp := _fmt_pct(float(latest.get("life_pct", 0.0)))
+		var ep := _fmt_pct(float(latest.get("ember_pct", 0.0)))
+		var ip := _fmt_pct(float(latest.get("impurity_pct", 0.0)))
+		_canister_preview.text = ("最近：%s\n生灵 %s · 余烬 %s · 杂质 %s" if zh else "Latest: %s\nLife %s · Ember %s · Impurity %s") % [cname, lp, ep, ip]
+		_canister_preview.add_theme_color_override("font_color", Data.item_color(str(latest.get("item", "mixed_canister"))).lightened(0.1))
 
 func _process(delta: float) -> void:
 	if not Sim.running: return
@@ -481,25 +526,37 @@ func _process(delta: float) -> void:
 	var t: int = int(Sim.game_time)
 	if _last_clock_second != t:
 		_last_clock_second = t
-		_clock.text = tr("Day %d · %02d:%02d") % [t / 600 + 1, (t % 600) / 60 * 2 + 6, (t % 60)]
+		var day_minutes: int = 360 + (t % 600) * 1080 / 600
+		_clock.text = tr("Day %d · %02d:%02d") % [t / 600 + 1, day_minutes / 60, day_minutes % 60]
 	_inspect_timer -= delta
-	var interacting := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _tabs.get_global_rect().has_point(_root.get_global_mouse_position())
-	if not interacting and _tabs.current_tab == 0 and (_inspect_timer <= 0.0 or _inspect_dirty):
-		_inspect_timer = 0.3
-		var c: Vector2i = _inspect_cell()
-		if _inspect_dirty or c != _last_inspect_cell or (not Sim.paused and _has_live_machine(c)):
+	var c: Vector2i = _inspect_cell()
+	if c != _last_inspect_cell:
+		if Land.in_grid(c):
+			show_inspector()
+		else:
+			_last_inspect_cell = c
+			_inspect_dirty = true
+	var mouse_pos := _root.get_global_mouse_position()
+	var over_inspector := not _inspect_collapsed and _tabs.visible and _tabs.get_global_rect().has_point(mouse_pos)
+	if over_inspector:
+		_inspect_idle = 0.0
+	elif not _inspect_collapsed and not _tutorial_guided and not Settings.is_open():
+		_inspect_idle += delta
+		if _inspect_idle >= INSPECT_AUTO_COLLAPSE_SECONDS and not Land.in_grid(view.selected_cell):
+			collapse_inspector()
+	var interacting := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and over_inspector
+	if not _inspect_collapsed and not interacting and (_inspect_timer <= 0.0 or _inspect_dirty):
+		_inspect_timer = 0.2
+		if _inspect_dirty or c != _last_inspect_cell or (not Sim.paused and _has_live_cell(c)):
 			_refresh_inspector()
 		_inspect_dirty = false
-	if Engine.get_process_frames() % 30 == 0:
-		_refresh_order_timers()
-		_refresh_biome_tabs()
 
-func _has_live_machine(c: Vector2i) -> bool:
-	return Land.in_grid(c) and (not Sim.machine_at(biome, c).is_empty() or not Sim.growth_at(biome,c).is_empty())
+func _has_live_cell(c: Vector2i) -> bool:
+	return Land.in_grid(c) and (not Sim.frame_at(biome, c).is_empty() or not Sim.machine_at(biome, c).is_empty())
 
 func _inspect_cell() -> Vector2i:
 	if view == null: return Vector2i(-1, -1)
-	if build_type == "" and Land.in_grid(view.selected_cell): return view.selected_cell
+	if Land.in_grid(view.selected_cell): return view.selected_cell
 	return view.hover_cell if Land.in_grid(view.hover_cell) else view.selected_cell
 
 # ================================================================ inspector
@@ -510,11 +567,12 @@ func _refresh_inspector() -> void:
 	for ch in _inspect_box.get_children():
 		_inspect_box.remove_child(ch)
 		ch.queue_free()
+	var zh := Settings.language == "zh_CN"
 	if not Land.in_grid(c):
 		_inspect_box.add_child(UITheme.label(tr("Hover or click a plot"), 18, UITheme.BRASS, true))
-		var help := UITheme.label(tr("Plots have a base class, variant and level. Life and Ember are natural energies; Silence and Eternity are artificial technologies. Tides replenish or draw energy, then trigger paired flips or transformations between different variants of the same base class and level. Heat and moisture determine temperature independently."), 13, UITheme.MUTED)
+		var help := UITheme.label(tr("Plots hold terrain, support, wild attachments, and stability. Clear wild attachments to sow Life/Ember cultivations or place Machine Frames, and use neighboring terrain and wild attachments as catalysts for differentiation."), 13, UITheme.MUTED)
 		help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		help.custom_minimum_size = Vector2(300, 0)
+		help.custom_minimum_size = Vector2(320, 0)
 		_inspect_box.add_child(help)
 		return
 	var p: Dictionary = Land.get_parcel(biome, c)
@@ -524,269 +582,254 @@ func _refresh_inspector() -> void:
 	head.add_child(title)
 	head.add_child(UITheme.label("%s%d" % [char(65 + c.x), c.y + 1], 14, UITheme.MUTED))
 	_inspect_box.add_child(head)
-	var zh := Settings.language == "zh_CN"
-	var soil := ("生灵浓度 %d　·　支撑 %d" if zh else "Life concentration %d  ·  Support %d") % [p.life_concentration, p.sheet.support]
-	if p.stabilized: soil += "　·　稳固" if zh else "  ·  Stabilized"
-	_inspect_box.add_child(UITheme.label(soil, 15, UITheme.JADE))
+
+	var status_line := ("支撑 %d" if zh else "Support %d") % int(p.support)
+	if bool(p.stabilized):
+		status_line += " · 稳固" if zh else " · Stabilized"
+	elif str(p.flip_to) != "" and not (Land.is_river_terrain(str(p.land)) and not Land.ENABLE_RIVER_TIDE_FLOW):
+		var target_name := str(Data.land_types.get(str(p.flip_to), {}).get("name", p.flip_to))
+		status_line += (" · 潮汐翻面→%s" if zh else " · Flips -> %s") % target_name
+	elif Land.is_river_terrain(str(p.land)) and not Land.ENABLE_RIVER_TIDE_FLOW:
+		status_line += " · 静态障碍" if zh else " · Static obstacle"
+	_inspect_box.add_child(UITheme.label(status_line, 14, UITheme.JADE))
+
+	var rule: Dictionary = Data.land_types[p.land].sheet
+	if not rule.is_empty():
+		var base_info := tr("Base: %s · Tide: %s") % [rule.base, rule.get("tide_description", rule.tide)]
+		var base_label := UITheme.label(base_info, 12, UITheme.MUTED)
+		base_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_inspect_box.add_child(base_label)
+
 	var machine := Sim.machine_at(biome, c)
+	var frame := Sim.frame_at(biome, c)
+	var cult := Sim.cultivation_at(biome, c)
+
 	if not machine.is_empty():
 		_machine_section(machine)
+	elif not frame.is_empty():
+		_frame_section(frame, c)
+	elif not cult.is_empty():
+		_cultivation_section(cult, c)
 	else:
-		var growth := Sim.growth_at(biome, c)
-		_section("生灵培育" if zh else "Flora growth")
-		if not growth.is_empty():
-			var details := UITheme.label(Sim.growth_text(growth), 14, UITheme.GOOD)
-			details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			_inspect_box.add_child(details)
-		if growth.is_empty() or growth.stage in ["phase1", "phase2_2"]:
-			var plant := Button.new()
-			plant.text = ("投放 1 点生灵" if zh else "Plant 1 Life") if growth.is_empty() else ("追加 1 点生灵" if zh else "Add 1 Life")
-			plant.tooltip_text = Sim.can_add_life(biome, c)
-			plant.disabled = plant.tooltip_text != ""
-			plant.pressed.connect(func() -> void: life_placement_requested.emit(c))
-			_inspect_box.add_child(plant)
-	var temp_def: Dictionary = Data.temperatures[p.temperature]
-	var tl := UITheme.label("%s · %s" % [temp_def.name, Data.biome_name(biome)], 14, Color(str(temp_def.color)))
-	tl.tooltip_text = str(temp_def.description)
-	tl.mouse_filter = Control.MOUSE_FILTER_PASS
-	_inspect_box.add_child(tl)
-	if p.temperature != p.base_temperature:
-		_inspect_box.add_child(UITheme.label(tr("(naturally %s)") % Data.temperatures[p.base_temperature].name, 12, UITheme.MUTED))
-	if str(p.deposit) != "":
-		var dh := HBoxContainer.new()
-		var di := TextureRect.new()
-		di.texture = Art.item(p.deposit)
-		di.custom_minimum_size = Vector2(20, 20)
-		di.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		dh.add_child(di)
-		dh.add_child(UITheme.label(tr("%s deposit") % Data.item_name(p.deposit), 14, UITheme.BRASS))
-		_inspect_box.add_child(dh)
-	var rule: Dictionary = p.get("sheet", {})
-	if not rule.is_empty():
-		_inspect_box.add_child(UITheme.label("基础：%s · 等级 %s · %s生成" % [rule.base, rule.level, rule.generation], 13))
-		_inspect_box.add_child(UITheme.label("潮汐：%s · 补正（生灵/余烬）：%s/%s" % [rule.get("tide_description", rule.tide), rule.correction[0], rule.correction[1]], 12))
-		_inspect_box.add_child(UITheme.label("适应度（生灵/余烬）：%s/%s" % [rule.adaptation[0], rule.adaptation[1]], 12))
-		var attachment: String = str(rule.attachment)
-		if attachment != "/":
-			_inspect_box.add_child(UITheme.label("附着物：%s%s" % [attachment, "（已清理）" if p.attachment_cleared else " · " + str(rule.presence)], 13))
-			_inspect_box.add_child(UITheme.label("离场：" + str(rule.departure), 12))
-			if not p.attachment_cleared:
-				var clear_button := Button.new()
-				clear_button.text = "清理附着物"
-				clear_button.pressed.connect(func() -> void: Land.clear_attachment(biome, c); _inspect_dirty = true)
-				_inspect_box.add_child(clear_button)
-
-	var condense := Button.new()
-	condense.text = tr("Condense Ember")
-	condense.tooltip_text = "消耗地块的 20 点余烬，获得 1 点库存余烬。" if zh else "Spend 20 Ember from this plot to gain 1 Ember."
-	condense.disabled = float(p.elements.ember) < 20
-	condense.pressed.connect(func() -> void: Sim.condense(biome, c, "ember"); _inspect_dirty = true)
-	_inspect_box.add_child(condense)
-	if float(p.elements.eternity) > 0:
-		var archive := Button.new()
-		archive.text = "永恒：记录组成"
-		archive.pressed.connect(func() -> void: Sim.record_eternity(biome, c); _inspect_dirty = true)
-		_inspect_box.add_child(archive)
-		var restore := Button.new()
-		restore.text = "永恒：完整重塑"
-		restore.disabled = not Sim.eternity_records.has(Land.parcel_key(biome, c))
-		restore.tooltip_text = "恢复已记录的地块、附着物、能量与机械状态。缺失或不同的机械需支付建造资金与材料。"
-		var record: Dictionary = Sim.eternity_records.get(Land.parcel_key(biome, c), {})
-		if record.get("dismantle_refunded", false) and machine.get("type", "") != record.get("machine", {}).get("type", ""):
-			restore.tooltip_text += "\n" + tr("Restoring this machine requires its refunded Life point")
-		restore.pressed.connect(func() -> void: Sim.reshape_eternity(biome, c); _inspect_dirty = true)
-		_inspect_box.add_child(restore)
-	_section("自然能量与人工技术")
-	for e: String in Data.element_ids:
-		var row := HBoxContainer.new()
-		var ec := Color(str(Data.elements[e].color))
-		var nl := UITheme.label(str(Data.elements[e].name), 13, ec.lightened(0.15))
-		nl.custom_minimum_size = Vector2(52, 0)
-		nl.tooltip_text = str(Data.elements[e].description)
-		nl.mouse_filter = Control.MOUSE_FILTER_PASS
-		row.add_child(nl)
-		row.add_child(UITheme.bar(float(p.elements[e]) / 100.0, ec, 170, 11, float(p.base_elements[e]) / 100.0))
-		var delta_v: int = int(p.elements[e]) - int(p.base_elements[e])
-		var vt: String = "%d" % int(p.elements[e]) + ((" (%+d)" % delta_v) if delta_v != 0 else "")
-		row.add_child(UITheme.label(vt, 12, UITheme.CREAM if delta_v == 0 else (UITheme.GOOD if delta_v > 0 else Color("8ab8e0"))))
-		_inspect_box.add_child(row)
-	_section(tr("Plot attributes"))
-	var g := GridContainer.new()
-	g.columns = 2
-	g.add_theme_constant_override("h_separation", 16)
-	for a: Array in [[tr("Richness"), "×%.2f" % p.richness], [tr("Stability"), "%d%%" % int(p.stability * 100)], [tr("Conductivity"), "×%.2f" % p.conductivity], [tr("Fertility"), "%d%%" % int(p.fertility * 100)]]:
-		var al := UITheme.label("%s  %s" % [a[0], a[1]], 13)
-		g.add_child(al)
-	_inspect_box.add_child(g)
-	_section(tr("Bound effects"))
-	if p.effects.is_empty():
-		_inspect_box.add_child(UITheme.label(tr("None"), 13, UITheme.MUTED))
-	for ef: Dictionary in p.effects:
-		var src: String = {"seed": tr("natural"), "machine": tr("machine aura"), "weather": tr("weather %ds") % int(ef.remaining)}.get(ef.source, ef.source)
-		var el := UITheme.label("● %s  · %s" % [ef.name, src], 13, Color(str(ef.color)))
-		el.tooltip_text = _effect_tooltip(str(ef.effect))
-		el.mouse_filter = Control.MOUSE_FILTER_PASS
-		_inspect_box.add_child(el)
+		_empty_plot_section(p, c)
 
 func _section(text: String) -> void:
 	var l := UITheme.label(text, 14, UITheme.BRASS, true)
 	_inspect_box.add_child(HSeparator.new())
 	_inspect_box.add_child(l)
 
+func _action_button(caption: String, action: String, cell: Vector2i, reason: String = "", tint: Color = Color.WHITE) -> Button:
+	var b := Button.new()
+	b.text = caption
+	b.disabled = reason != ""
+	b.tooltip_text = reason
+	if tint != Color.WHITE and not b.disabled:
+		b.add_theme_color_override("font_color", tint)
+	UITheme.button_motion(b)
+	b.pressed.connect(func() -> void: plot_action_requested.emit(action, cell))
+	_inspect_box.add_child(b)
+	return b
+
+func _empty_plot_section(p: Dictionary, c: Vector2i) -> void:
+	var zh := Settings.language == "zh_CN"
+	var sheet: Dictionary = Data.land_types[p.land].sheet
+	if sheet.attachment != "/":
+		_section("野生附着物" if zh else "Wild Attachment")
+		if str(p.attachment) != "":
+			var att_info := UITheme.label(("%s（阻挡同格播种/放机架，保留于邻格可催化生长物）" if zh else "%s (blocks same-cell planting/frames; catalyzes neighbors)") % sheet.attachment_name, 13, UITheme.CREAM)
+			att_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_inspect_box.add_child(att_info)
+			_action_button(tr("Clear attachment"), "clear", c)
+		else:
+			_inspect_box.add_child(UITheme.label("已清理（可种植 / 可放置机架）" if zh else "Cleared (open ground)", 12, UITheme.MUTED))
+	_section("自然培育与机架" if zh else "Cultivation & Frame")
+	_action_button("播撒生灵幼芽（1 生灵点）" if zh else "Plant Life Sprout (1 Life)", "plant_life", c, Sim.can_plant_cultivation("life", biome, c), Data.item_color("life"))
+	_action_button("播撒余烬晶胚（1 余烬点）" if zh else "Plant Ember Germ (1 Ember)", "plant_ember", c, Sim.can_plant_cultivation("ember", biome, c), Data.item_color("ember"))
+	_action_button("放置机器框架（1 机器框架）" if zh else "Place Machine Frame (1 Frame)", "place_frame", c, Sim.can_place_frame(biome, c), Data.item_color("machine_frame"))
+
+func _cultivation_section(cult: Dictionary, c: Vector2i) -> void:
+	var zh := Settings.language == "zh_CN"
+	var line := str(cult.get("line", "life"))
+	var level := int(cult.get("level", 0))
+	var species := str(cult.get("species", ""))
+	var status := str(cult.get("status", "seedling"))
+	var line_label := ("生灵线 · 植物" if zh else "Life · Plant") if line == "life" else ("余烬线 · 矿石" if zh else "Ember · Ore")
+	var display_name := Data.seedling_name(line) if level == 0 or species == "" else Data.cultivation_name(species)
+	var max_lv := int(Data.cultivations.get(species, {}).get("max_level", Data.cultivation_max_level))
+	_section("%s  Lv.%d/%d" % [display_name, level, max_lv])
+	_inspect_box.add_child(UITheme.label(line_label, 13, Data.item_color(line)))
+
+	var state_text := ""
+	var state_color := UITheme.JADE
+	match status:
+		"seedling":
+			state_text = "状态：幼体（待首次潮汐分化定型）" if zh else "Status: Seedling (differentiates on next tide)"
+			state_color = UITheme.JADE
+		"growing":
+			state_text = "状态：成长中" if zh else "Status: Growing"
+			state_color = UITheme.GOOD
+		"stagnant":
+			state_text = "状态：停滞（不掉级，满足条件后恢复升阶）" if zh else "Status: Stagnant (level retained until condition met)"
+			state_color = UITheme.BRASS
+		"maxed":
+			state_text = "状态：满级" if zh else "Status: Maxed"
+			state_color = Color("f6df8c")
+	var state_lbl := UITheme.label(state_text, 13, state_color)
+	state_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_inspect_box.add_child(state_lbl)
+
+	if level == 0 or species == "":
+		var predicted := Sim.predict_differentiation(line, biome, c)
+		var pred_name := Data.cultivation_name(predicted)
+		var pred_lbl := UITheme.label(("当前邻格预计分化：%s (Lv.1)" if zh else "Predicted differentiation: %s (Lv.1)") % pred_name, 13, UITheme.GOOD)
+		pred_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_inspect_box.add_child(pred_lbl)
+		_inspect_box.add_child(UITheme.label(tr("Points %d · Power %d%%") % [0, 0], 13, UITheme.MUTED))
+		for id: String in Data.cultivations_for_line(line):
+			var rule: Dictionary = Data.cultivations[id]
+			var condition := UITheme.label("%s · %s" % [rule.name, rule.condition_text["1"]], 13, UITheme.MUTED)
+			condition.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_inspect_box.add_child(condition)
+	else:
+		var def: Dictionary = Data.cultivations[species]
+		var role_map := {
+			"yield": "点数产出型" if zh else "Point Yield",
+			"power": "供能原材型" if zh else "Power Source",
+			"dual": "高阶双效[供能+产出]" if zh else "Dual [Power + Yield]",
+		}
+		var area_map := {
+			"self": "单格自身" if zh else "Self (1 tile)",
+			"adjacent": "周围四格" if zh else "Adjacent (4 tiles)",
+			"surrounding": "周围八格" if zh else "Surrounding (8 tiles)",
+		}
+		_inspect_box.add_child(UITheme.label("%s · %s" % [role_map.get(str(def.role), def.role), area_map.get(str(def.area), def.area)], 13, UITheme.CREAM))
+		var yield_val := Sim.cultivation_point_yield(cult)
+		var power_val := Sim.cultivation_power_pct(cult)
+		if yield_val > 0:
+			var pt_name := Data.item_name(line)
+			_inspect_box.add_child(UITheme.label(("潮汐点数产出：+%d %s" if zh else "Tidal point yield: +%d %s") % [yield_val, pt_name], 14, UITheme.GOOD))
+		if power_val > 0.0:
+			_inspect_box.add_child(UITheme.label(("供能原材浓度贡献：%s" if zh else "Power source contribution: %s") % _fmt_pct(power_val), 14, UITheme.JADE))
+		if level < max_lv:
+			var next_lv := level + 1
+			var cond_text := str(def.get("condition_text", {}).get(str(next_lv), ""))
+			var met := Sim.cultivation_next_condition_met(cult)
+			var mark := "✓ " if met else "✗ "
+			var cond_lbl := UITheme.label((("Lv.%d 升阶条件：%s%s" if zh else "Lv.%d condition: %s%s") % [next_lv, mark, cond_text]), 13, UITheme.GOOD if met else UITheme.BRASS)
+			cond_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_inspect_box.add_child(cond_lbl)
+		else:
+			_inspect_box.add_child(UITheme.label("已达最高等级（Lv.3）" if zh else "Maximum level reached (Lv.3)", 12, UITheme.MUTED))
+	_action_button(tr("Uproot"), "uproot", c, "", UITheme.BAD)
+
+func _frame_section(f: Dictionary, c: Vector2i) -> void:
+	var zh := Settings.language == "zh_CN"
+	_section("机器框架（未分化）" if zh else "Machine Frame (Unformed)")
+	var et := int(f.get("eternity", 0))
+	var si := int(f.get("silence", 0))
+	_inspect_box.add_child(UITheme.label(("已注入配比：永恒 %d/1 · 静默 %d/1" if zh else "Injected: Eternity %d/1 · Silence %d/1") % [et, si], 14, UITheme.CREAM))
+	var stage := str(f.get("stage", "empty"))
+	var rem := float(f.get("remaining", 0.0))
+	var status_lbl := UITheme.label(Sim.frame_text(f), 14, UITheme.GOOD if stage == "forming" else UITheme.JADE)
+	status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_inspect_box.add_child(status_lbl)
+	if stage == "window":
+		_inspect_box.add_child(UITheme.bar(1.0 - rem / Sim.FRAME_WINDOW_SECONDS, UITheme.BRASS, 280, 10))
+	elif stage == "forming":
+		_inspect_box.add_child(UITheme.bar(1.0 - rem / Sim.FRAME_FORM_SECONDS, UITheme.JADE, 280, 10))
+	var formula_hint := UITheme.label("配比：1恒→播种器 · 1静→收集器 · 1恒+1静→提取器" if zh else "1 Eternity->Propagator · 1 Silence->Collector · 1+1->Extractor", 12, UITheme.MUTED)
+	formula_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_inspect_box.add_child(formula_hint)
+	_action_button("注入 1 永恒点" if zh else "Inject 1 Eternity", "inject_eternity", c, Sim.can_inject_frame(biome, c, "eternity"), Data.item_color("eternity"))
+	_action_button("注入 1 静默点" if zh else "Inject 1 Silence", "inject_silence", c, Sim.can_inject_frame(biome, c, "silence"), Data.item_color("silence"))
+	_action_button("拆除机架（全额返还）" if zh else "Dismantle Frame (Full Refund)", "dismantle_frame", c, "", UITheme.BAD)
+
 func _machine_section(m: Dictionary) -> void:
 	var def: Dictionary = Data.machines[m.type]
 	var zh := Settings.language == "zh_CN"
 	_section(str(def.name))
-	var status := UITheme.label(str(m.status), 14, UITheme.GOOD if m.enabled else UITheme.MUTED)
-	_inspect_box.add_child(status)
-	var description := UITheme.label(tr(str(def.description)), 14, UITheme.CREAM)
+	var status_col := UITheme.GOOD if m.enabled else UITheme.MUTED
+	if m.enabled and str(m.type) == "extractor" and not bool(Sim.preview_extractor(str(m.biome), m.cell).active):
+		status_col = UITheme.BAD
+	_inspect_box.add_child(UITheme.label(str(m.status), 14, status_col))
+	var description := UITheme.label(str(def.description), 13, UITheme.CREAM)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inspect_box.add_child(description)
-	var total: String
 	match str(m.type):
-		"propagator": total = ("累计播种 %d 格次" if zh else "Plots sown in total: %d") % int(m.cycles)
-		"collector": total = ("累计收集 %d 点生灵" if zh else "Life collected: %d") % int(m.cycles)
-		"extractor": total = ("累计 %d 罐 · 下罐进度 %d / 8" if zh else "%d canisters · Next canister %d / 8") % [int(m.cycles), int(m.carry.get("concentration", 0))]
-	_inspect_box.add_child(UITheme.label(total, 14, UITheme.JADE))
+		"propagator":
+			var pprev := Sim.preview_propagator(str(m.biome), m.cell)
+			_inspect_box.add_child(UITheme.label(("四邻可改造土地：%d / %d 格" if zh else "Modifiable neighbors: %d / %d") % [int(pprev.modifiable), int(pprev.total_neighbors)], 13, UITheme.JADE))
+			_inspect_box.add_child(UITheme.label(("累计改造：%d 格次" if zh else "Plots transformed: %d") % int(m.cycles), 13, UITheme.MUTED))
+		"collector":
+			var cprev := Sim.preview_collector(str(m.biome), m.cell)
+			_inspect_box.add_child(UITheme.label(("下次潮汐预计收集：+%d 生灵 · +%d 余烬" if zh else "Next tide yield: +%d Life · +%d Ember") % [int(cprev.life), int(cprev.ember)], 14, UITheme.GOOD if (int(cprev.life) + int(cprev.ember)) > 0 else UITheme.MUTED))
+			_inspect_box.add_child(UITheme.label(("累计收集点数：%d" if zh else "Total points collected: %d") % int(m.cycles), 13, UITheme.JADE))
+		"extractor":
+			var eprev := Sim.preview_extractor(str(m.biome), m.cell)
+			var active: bool = bool(eprev.active) and m.enabled
+			var src_text := ("四邻供能来源：%d 个（%s）" if zh else "Adjacent power sources: %d (%s)") % [int(eprev.source_count), tr("Paused") if not m.enabled else (("已启动" if active else "待机，需 ≥2") if zh else ("Active" if active else "Standby, need ≥2"))]
+			_inspect_box.add_child(UITheme.label(src_text, 14, UITheme.GOOD if active else UITheme.BAD))
+			var cname := str(eprev.canister_name)
+			var lp := _fmt_pct(float(eprev.life_pct))
+			var ep := _fmt_pct(float(eprev.ember_pct))
+			var ip := _fmt_pct(float(eprev.impurity_pct))
+			_inspect_box.add_child(UITheme.label(("预计罐型：%s" if zh else "Predicted canister: %s") % (cname if active else ("—" if zh else "None")), 14, Data.item_color(str(eprev.canister_id)) if active else UITheme.MUTED))
+			_inspect_box.add_child(UITheme.label(("预计成分：生灵 %s / 余烬 %s / 杂质 %s" if zh else "Purity: Life %s / Ember %s / Impurity %s") % [lp, ep, ip], 13, UITheme.CREAM))
+			_inspect_box.add_child(_purity_bar(float(eprev.life_pct), float(eprev.ember_pct), float(eprev.impurity_pct)))
+			_inspect_box.add_child(UITheme.label(("累计产出：%d 罐" if zh else "Total canisters: %d") % int(m.cycles), 13, UITheme.JADE))
 	var toggle := Button.new()
 	toggle.text = tr("Pause") if m.enabled else tr("Resume")
-	toggle.pressed.connect(func() -> void: Sim.toggle_enabled(m.uid); _inspect_dirty = true)
+	UITheme.button_motion(toggle)
+	toggle.pressed.connect(func() -> void: Sim.toggle_enabled(int(m.uid)); _inspect_dirty = true)
 	_inspect_box.add_child(toggle)
+	_action_button("拆除（返还 1 机器框架）" if zh else "Dismantle (+1 Frame)", "dismantle", m.cell, "", UITheme.BAD)
 
-func _element_text(d: Dictionary) -> String:
-	var parts: PackedStringArray = []
-	for e: String in d: parts.append("%s %+d" % [Data.elements[e].name, int(d[e])])
-	return ", ".join(parts)
-
-func _effect_tooltip(id: String) -> String:
-	var eff: Dictionary = Data.effects[id]
-	var t: String = "%s\n%s" % [eff.name, eff.description]
-	if not eff.get("elements", {}).is_empty(): t += tr("\nElements: ") + _element_text(eff.elements)
-	for s: String in eff.get("stats", {}): t += "\n%s ×%.2f" % [Data.stat_info[s].name, float(eff.stats[s])]
-	for a: String in eff.get("parcel", {}): t += "\n%s %+.2f" % [a.capitalize(), float(eff.parcel[a])]
-	return t
-
-# ================================================================ orders
-func _refresh_orders() -> void:
-	_orders_queued = false
-	_order_rows.clear()
-	for ch in _orders_box.get_children():
-		_orders_box.remove_child(ch)
-		ch.queue_free()
-	_orders_box.add_child(UITheme.label(tr("Orders from the neighbours"), 18, UITheme.BRASS, true))
-	for i in range(Sim.orders.size()):
-		var o: Dictionary = Sim.orders[i]
-		var t: Dictionary = Sim._order_template(o.id)
-		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", UITheme.box(UITheme.BG_SOFT, UITheme.BORDER, 8, 2, 10))
-		var v := VBoxContainer.new()
-		v.add_theme_constant_override("separation", 3)
-		card.add_child(v)
-		v.add_child(UITheme.label(str(t.name), 16, UITheme.CREAM, true))
-		v.add_child(UITheme.label(str(t.customer), 12, UITheme.MUTED))
-		var need_labels := {}
-		for id: String in t.needs:
-			var row := HBoxContainer.new()
-			var icon := TextureRect.new()
-			icon.texture = Art.item(id)
-			icon.custom_minimum_size = Vector2(20, 20)
-			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			row.add_child(icon)
-			var amount := UITheme.label("", 13)
-			need_labels[id] = amount
-			row.add_child(amount)
-			v.add_child(row)
-		var foot := HBoxContainer.new()
-		foot.add_child(UITheme.label("¤%d  ★+%d" % [int(t.reward), int(t.rep)], 14, UITheme.BRASS))
-		var sp := Control.new()
-		sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		foot.add_child(sp)
-		var timer := UITheme.label("", 12, UITheme.MUTED)
-		foot.add_child(timer)
-		var b := Button.new()
-		b.text = tr("Deliver")
-		b.focus_mode = Control.FOCUS_NONE
-		b.disabled = not Sim.has_items(t.needs)
-		var idx: int = i
-		UITheme.button_motion(b)
-		var template_id: String = o.id
-		b.pressed.connect(func() -> void:
-			if idx < Sim.orders.size() and Sim.orders[idx].id == template_id:
-				Sim.deliver(idx))
-		foot.add_child(b)
-		v.add_child(foot)
-		_orders_box.add_child(card)
-		_order_rows.append({"needs": t.needs, "labels": need_labels, "deliver": b, "timer": timer})
-	_refresh_order_counts()
-	_refresh_order_timers()
-
-func _refresh_order_counts() -> void:
-	for row in _order_rows:
-		for id: String in row.needs:
-			var label: Label = row.labels[id]
-			var need: int = row.needs[id]
-			var have: int = Sim.count(id)
-			label.text = "%s  %d / %d" % [Data.item_name(id), mini(have, need), need]
-			label.add_theme_color_override("font_color", UITheme.GOOD if have >= need else UITheme.CREAM)
-		row.deliver.disabled = not Sim.has_items(row.needs)
-
-func _refresh_order_timers() -> void:
-	for i in mini(_order_rows.size(), Sim.orders.size()):
-		var seconds := int(Sim.orders[i].remaining)
-		_order_rows[i].timer.text = tr("%d:%02d left  ") % [seconds / 60, seconds % 60]
+func _purity_bar(life_pct: float, ember_pct: float, impurity_pct: float) -> Control:
+	var holder := Control.new()
+	holder.custom_minimum_size = Vector2(280, 12)
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bg := ColorRect.new()
+	bg.color = Color("0b1421")
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	holder.add_child(bg)
+	var inner_w := 278.0
+	var x := 1.0
+	for seg: Array in [[life_pct, Color("6be3a8")], [ember_pct, Color("f08a54")], [impurity_pct, Color("667282")]]:
+		var w := inner_w * clampf(float(seg[0]) / 100.0, 0.0, 1.0)
+		if w <= 0.5: continue
+		var rect := ColorRect.new()
+		rect.color = seg[1]
+		rect.position = Vector2(x, 1)
+		rect.size = Vector2(w, 10)
+		holder.add_child(rect)
+		x += w
+	return holder
 
 # ================================================================ actions
-func select_build(_id: String) -> void:
-	build_type = ""
-	if view: view.set_build_type("")
-	_inspect_dirty = true
-
 func set_view_mode(mode: String) -> void:
+	if not _view_buttons.has(mode): mode = "none"
 	for k: String in _view_buttons: _view_buttons[k].button_pressed = k == mode
-	if view and build_type == "": view.set_overlay(mode)
+	if view: view.set_overlay(mode)
 	_refresh_legend(mode)
 
 func _refresh_legend(mode: String) -> void:
 	if _legend == null: return
 	for ch in _legend.get_children(): ch.queue_free()
+	var zh := Settings.language == "zh_CN"
+	var text_str := ""
 	match mode:
-		"life":
-			var key := "生灵浓度　紫 < 0 · 青 0 · 绿 ≥ 1 · 金 ≥ 8" if Settings.language == "zh_CN" else "Life concentration: violet < 0 · teal 0 · green ≥ 1 · gold ≥ 8"
-			var text := UITheme.label(key, 12, UITheme.MUTED)
-			text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			text.custom_minimum_size.x = 210
-			_legend.add_child(text)
-		"ember", "silence", "eternity":
-			var ec := Color(str(Data.elements[mode].color))
-			var h := HBoxContainer.new()
-			h.add_child(UITheme.label("0", 11, UITheme.MUTED))
-			for i in range(10):
-				var sw := ColorRect.new()
-				sw.custom_minimum_size = Vector2(16, 10)
-				sw.color = Color("1c1a1e").lerp(ec, 0.15 + i / 9.0 * 0.85)
-				h.add_child(sw)
-			h.add_child(UITheme.label("100", 11, UITheme.MUTED))
-			_legend.add_child(h)
-			var d := UITheme.label(str(Data.elements[mode].description), 11, UITheme.MUTED)
-			d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			d.custom_minimum_size = Vector2(210, 0)
-			_legend.add_child(d)
-		"temperature":
-			var g := GridContainer.new()
-			g.columns = 2
-			for t: String in ["freezing", "cold", "humid", "dry", "hot", "scorching"]:
-				var row := HBoxContainer.new()
-				var sw := ColorRect.new()
-				sw.custom_minimum_size = Vector2(12, 12)
-				sw.color = Color(str(Data.temperatures[t].color))
-				row.add_child(sw)
-				row.add_child(UITheme.label(str(Data.temperatures[t].name), 12))
-				g.add_child(row)
-			_legend.add_child(g)
-		"effects":
-			_legend.add_child(UITheme.label(tr("Plots tinted by their bound effect."), 11, UITheme.MUTED))
+		"cultivation":
+			text_str = "翠绿：生灵植物 · 暖橙：余烬矿石 · 青灰：空地 · 橄榄：野生催化附着物" if zh else "Green: Life plant · Orange: Ember ore · Teal: Open · Olive: Wild catalyst"
+		"power":
+			text_str = "亮绿：生灵供能原材 · 亮橙：余烬供能原材 · 冰蓝：提取器" if zh else "Green: Life power · Orange: Ember power · Cyan: Extractor"
+		"support":
+			text_str = "金绿：稳固土地 · 青蓝：可建土地 · 暗红：水域/静态障碍" if zh else "Gold-green: Stabilized · Teal: Playable · Red: Water/Obstacle"
 		_:
-			_legend.add_child(UITheme.label(tr("Plot colour = land type."), 11, UITheme.MUTED))
+			text_str = tr("Plot colour = land type.")
+	var lbl := UITheme.label(text_str, 12, UITheme.MUTED)
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.custom_minimum_size.x = 230
+	_legend.add_child(lbl)
 
 func cycle_view_mode() -> void:
 	var cur: int = 0
@@ -808,10 +851,8 @@ func _top_action(action: String) -> void:
 			if Land.tide_state.is_empty(): Land.start_tide()
 		"glossary": Settings.open_glossary()
 		"settings": Settings.open()
-		"save": Sim.save_game()
-		"load":
-			if Sim.load_game(): travel_requested.emit(biome)
-			else: show_toast(tr("No save found"), UITheme.BAD)
+		"save": save_requested.emit()
+		"load": load_requested.emit()
 		"menu": menu_requested.emit()
 
 func show_toast(text: String, color: Color) -> void:

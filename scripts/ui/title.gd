@@ -64,7 +64,7 @@ func _ready() -> void:
 		english.add_theme_font_override("font", display_font)
 		names.add_child(english)
 	v.add_child(HSeparator.new())
-	var sub := UITheme.label(tr("Gather Life and Ember.\nFuse nature through Silence; record and reshape through Eternity."), 16, UITheme.MUTED)
+	var sub := UITheme.label(tr("Cultivate plants and minerals.\nBuild machines and harvest with the tides."), 16, UITheme.MUTED)
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(sub)
 	var actions := VBoxContainer.new()
@@ -97,7 +97,7 @@ func _ready() -> void:
 	var utilities := HBoxContainer.new()
 	utilities.add_theme_constant_override("separation", 8)
 	v.add_child(utilities)
-	utilities.add_child(_button("世界术语", Settings.open_glossary))
+	utilities.add_child(_button(tr("World glossary"), Settings.open_glossary))
 	utilities.add_child(_button(tr("Settings"), Settings.open))
 	utilities.add_child(_button(tr("Quit"), func() -> void: get_tree().quit()))
 	var spacer := Control.new()

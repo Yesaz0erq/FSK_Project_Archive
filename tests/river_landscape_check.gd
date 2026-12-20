@@ -26,8 +26,8 @@ func _ready() -> void:
 		Land.tick(Land.TIDE_ROW_SECONDS * Land.GRID + 0.001)
 		await get_tree().create_timer(1.35).timeout
 		assert(_game.view._tide_tweens.is_empty())
-		var levels := _check_mouths(stage == "ebb")
-		if stage == "refill": assert(levels == high)
+		var levels := _check_mouths(Land.ENABLE_RIVER_TIDE_FLOW and stage == "ebb")
+		if not Land.ENABLE_RIVER_TIDE_FLOW or stage == "refill": assert(levels == high)
 		if stage == "ebb": await _shot(stage)
 	print("RIVER LANDSCAPE OK · seed=", seed_value, " · ", Land.river_mouths.forest)
 	get_tree().quit()

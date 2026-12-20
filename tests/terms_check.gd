@@ -1,16 +1,19 @@
 extends Node
+const LIFE := Vector2i(2, 2)
+const EMBER := Vector2i(8, 8)
+const GRASS := LIFE + Vector2i.RIGHT
+const SAND := EMBER + Vector2i.RIGHT
 var flips: int = 0
+var han := RegEx.create_from_string(r"\p{sc=Han}")
+
 func _ready() -> void:
 	get_window().size = Vector2i(1600,960)
 	Sim.new_game(2026)
 	Sim.paused = true
 	assert(Data.element_ids == ["life", "ember", "silence", "eternity"])
 	var cell := Vector2i(3,4)
-	var original: Dictionary = Land.get_parcel("forest",cell)
-	assert(original.elements.silence == 0 and original.elements.eternity == 0)
-	var life: int = Sim.count("life")
-	Sim.condense("forest",cell,"ember")
-	assert(Sim.count("ember") == 11)
+	var life := Sim.count("life")
+	assert(Data.cultivations.size() == 6 and Data.item_order.size() == 8)
 	Land.tide_tile_changed.connect(func(_b: String, _c: Vector2i, old: String, next: String, _e: int) -> void:
 		assert(Data.land_types[old].sheet.flip_to == next)
 		flips += 1)
@@ -18,30 +21,98 @@ func _ready() -> void:
 	for i in Land.GRID: Land.tick(Land.TIDE_ROW_SECONDS)
 	assert(flips > 0)
 	assert(Sim.count("life") == life)
-	var old_rule: String = Data.land_types.sheet_sand.sheet.tide
-	Data.land_types.sheet_sand.sheet.tide = "转变"
-	Land._base.forest[cell.y*11+cell.x].land = "sheet_sand"
-	Land._cache.clear()
-	Land._tide_replace("forest",cell,0)
-	assert(Land.get_parcel("forest",cell).land == "sheet_grass")
-	Data.land_types.sheet_sand.sheet.tide = old_rule
-	Land.bind_effect("eternity_field","forest",cell,1,"machine","test",-1)
-	Sim.record_eternity("forest",cell)
-	var recorded: String = str(Land.get_parcel("forest",cell).land)
-	Land._base.forest[cell.y*11+cell.x].land = "sheet_sand"
-	Land._cache.clear()
-	Sim.reshape_eternity("forest",cell)
-	assert(Land.get_parcel("forest",cell).land == recorded)
+	_prepare_board()
 	var game: Node = load("res://scenes/game.tscn").instantiate()
 	add_child(game)
+	for locale: String in ["zh_CN", "en", "zh_CN"]:
+		Settings.language = locale
+		Settings.apply_display()
+		_check_language(game, locale == "zh_CN")
+		await _check_glossary(locale)
 	game.view.select_cell(cell)
-	for mode in ["life","ember","silence","eternity","temperature","none"]: game.hud.set_view_mode(mode)
+	for mode in ["cultivation","power","support","none"]: game.hud.set_view_mode(mode)
+	await get_tree().create_timer(2.0).timeout
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("res://docs/world-terms-preview.png")
+	print("TERMS CHECK OK: catalogs, paired flips, bilingual inspectors and glossary, catalysts, models, machine statuses, overlays")
+	get_tree().quit()
+
+func _prepare_board() -> void:
+	Sim.new_game(2026)
+	Sim.paused = true
+	# Only the wild attachment can turn each seedling into a power source.
+	var terrain := {}
+	for host: Vector2i in [LIFE, EMBER]:
+		terrain[Land.parcel_key("forest", host)] = "sheet_burnt"
+		for n: Vector2i in Land.machine_neighbors(host, "surrounding"):
+			terrain[Land.parcel_key("forest", n)] = "sheet_burnt" if host == LIFE else "sheet_river"
+	terrain[Land.parcel_key("forest", GRASS)] = "sheet_grass"
+	terrain[Land.parcel_key("forest", SAND)] = "sheet_sand"
+	for i in 3:
+		var cell := Vector2i(4 + i, 5)
+		terrain[Land.parcel_key("forest", cell)] = "sheet_burnt"
+		Sim.machines[i + 1] = Sim._make_machine(Data.machine_order[i], "forest", cell, i + 1)
+	Land.restore_terrain(terrain)
+	Sim.toggle_enabled(1)
+	assert(Sim.plant_cultivation("life", "forest", LIFE) == "")
+	assert(Sim.plant_cultivation("ember", "forest", EMBER) == "")
+
+func _inspector(game: Node, cell: Vector2i) -> String:
+	game.view.select_cell(cell)
+	game.hud._refresh_inspector()
+	var lines: PackedStringArray = []
+	for label: Label in game.hud._inspect_box.find_children("*", "Label", true, false):
+		lines.append(label.text)
+	return "\n".join(lines)
+
+func _check_language(game: Node, zh: bool) -> void:
+	assert(Sim.machines[1].status == ("已暂停" if zh else "Paused"))
+	assert(Sim.machines[2].status == ("等待潮汐" if zh else "Waiting for tide"))
+	assert(Sim.machines[3].status == ("待机（需 ≥2 邻格供能来源）" if zh else "Standby (need ≥2 power sources)"))
+	assert(_inspector(game, Vector2i(6, 5)).contains(Sim.machines[3].status))
+	for land: Dictionary in Data.land_types.values():
+		var sheet: Dictionary = land.sheet
+		for label: String in [land.name, sheet.base, sheet.tide, sheet.get("tide_description", "/")]:
+			if label != "/": assert((han.search(label) != null) == zh)
+	game.view._recolor_tiles()
+	for cell: Vector2i in [GRASS, SAND]:
+		var p := Land.get_parcel("forest", cell)
+		var grass := cell == GRASS
+		assert(p.land == ("sheet_grass" if grass else "sheet_sand"))
+		assert(p.attachment == ("矮草丛" if grass else "矮灌木"))
+		var tile: MeshInstance3D = game.view._tiles[cell]
+		assert(tile.get_meta("wild") == p.attachment and tile.get_node("Wild").mesh != null)
+		var text := _inspector(game, cell)
+		assert(text.contains("基础：土地 · 潮汐：翻转" if zh else "Base: Land · Tide: Flip"))
+		if zh:
+			assert(p.land_name == ("草地" if grass else "沙地") and text.contains(p.attachment))
+		else:
+			assert(p.land_name == ("Grass" if grass else "Sand"))
+			assert(han.search(text) == null, text)
+			assert(text.contains("Grass Tuft" if grass else "Low Shrub"))
+	assert(Sim.predict_differentiation("life", "forest", LIFE) == "life_power_fern")
+	assert(Sim.predict_differentiation("ember", "forest", EMBER) == "ember_power_crystal")
+
+func _check_glossary(locale: String) -> void:
 	Settings.open_glossary()
 	await get_tree().process_frame
-	for child in Settings.get_children():
-		if child is AcceptDialog: child.queue_free()
-	await get_tree().create_timer(2.0).timeout
-	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png("res://docs/world-terms-preview.png")
-	print("TERMS CHECK OK: natural energies, artificial technology, condensing, paired flip, different-variant transformation, eternity reconstruction, glossary, HUD")
-	get_tree().quit()
+	var window := Settings._glossary
+	var zh := locale == "zh_CN"
+	assert(window.title == ("世界术语" if zh else "World glossary"))
+	assert(window.get_ok_button().text == ("关闭" if zh else "Close"))
+	var entries: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/glossary.json"))[locale]
+	var seen := {}
+	for button: Button in window.find_children("*", "Button", true, false):
+		if not button.toggle_mode: continue
+		button.pressed.emit()
+		var term := button.text
+		var definition: String = entries[term]
+		var labels := window.find_children("*", "Label", true, false)
+		assert(labels.any(func(l: Label) -> bool: return l.text == term))
+		assert(labels.any(func(l: Label) -> bool: return l.text == definition))
+		assert((han.search(term) != null) == zh and (han.search(definition) != null) == zh)
+		seen[term] = true
+	assert(seen.size() == 16)
+	window.hide()
+	window.queue_free()

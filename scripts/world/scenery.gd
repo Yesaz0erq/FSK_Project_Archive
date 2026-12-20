@@ -1,5 +1,5 @@
 extends Node3D
-## Terrain, scenery, illumination and weather share the board's world coordinates.
+## Terrain, scenery and illumination share the board's world coordinates.
 
 const DistrictLand := preload("res://scripts/world/district_land.gd")
 const DistrictProps := preload("res://scripts/world/district_props.gd")
@@ -20,10 +20,6 @@ var biome := "forest"
 var land := DistrictLand.new()
 var env := Environment.new()
 var sun := DirectionalLight3D.new()
-var _weather_nodes: Dictionary = {}
-var _weather_mix := Color.WHITE
-var _target_tint := Color.WHITE
-var _sun_target := 0.96
 
 func build(biome_id: String, seed_value: int) -> void:
 	biome = biome_id
@@ -49,7 +45,6 @@ func build(biome_id: String, seed_value: int) -> void:
 
 func _build_lights() -> void:
 	var palette: Array = LIGHT[biome]
-	_sun_target = CLEAR_SUN
 	var world := WorldEnvironment.new()
 	var atmosphere := ProceduralSkyMaterial.new()
 	atmosphere.sky_top_color = Data.palette(biome, "sky_top")
@@ -82,7 +77,7 @@ func _build_lights() -> void:
 	add_child(world)
 	sun.name = "Sun"
 	sun.light_color = palette[0]
-	sun.light_energy = _sun_target
+	sun.light_energy = CLEAR_SUN
 	sun.rotation_degrees = Vector3(-41, -43, 0)
 	sun.shadow_enabled = true
 	sun.shadow_opacity = 0.85
@@ -190,41 +185,3 @@ func _pixel_pass() -> void:
 	material.set_shader_parameter("shadow_color", Data.palette(biome,"fog"))
 	overlay.material = material
 	layer.add_child(overlay)
-
-func set_weather(effect_id: String) -> void:
-	for key: String in _weather_nodes: _weather_nodes[key].emitting = false
-	_target_tint = Color.WHITE
-	_sun_target = CLEAR_SUN
-	match effect_id:
-		"rain":
-			_target_tint = Color("c0cce0")
-			_sun_target = 0.60
-			_weather("rain", Color("abc8df"), 220, Vector3(0.3, -8.0, 0.2), 0.07, 1.6)
-		"firefly_swarm": _weather("fireflies", Color("e6ec79"), 75, Vector3(0, 0.3, 0), 0.16, 5.0, 1.7, 1.0)
-		"sandstorm":
-			_target_tint = Color("f6cbaa")
-			_weather("sand", Color("f4be86"), 220, Vector3(6.0, 0.2, 1.5), 0.17, 3.0)
-		"heatwave": _sun_target = 1.06
-		"ash_fall":
-			_target_tint = Color("d9ccdc")
-			_weather("ash", Color("b7a0ad"), 150, Vector3(0.2, -1.0, 0.1), 0.13, 7.0)
-		"eruption":
-			_target_tint = Color("ffc4b5")
-			_weather("embers", Color("ff8845"), 115, Vector3(0.3, 2.0, 0), 0.14, 3.2, 1.4, 0.5)
-		"blizzard":
-			_target_tint = Color("c8d9ef")
-			_weather("blizzard", Color("f0f5ff"), 270, Vector3(4.0, -2.5, 1.0), 0.14, 3.5)
-		"clear_thaw": _sun_target = 1.00
-
-func _weather(key: String, color: Color, amount: int, velocity: Vector3, size: float, life: float, emission := 0.0, height := 6.0) -> void:
-	if not _weather_nodes.has(key):
-		_weather_nodes[key] = MeshKit.particles(self, Vector3(-velocity.x * 0.5, height, -velocity.z * 0.5), color, amount, Vector3(14, 1.5, 14), velocity, size, life, emission)
-	_weather_nodes[key].emitting = true
-
-func _process(delta: float) -> void:
-	var smoothing := 1.0 - exp(-delta * 1.8)
-	if not _weather_mix.is_equal_approx(_target_tint):
-		_weather_mix = _weather_mix.lerp(_target_tint, smoothing)
-		env.fog_light_color = LIGHT[biome][2] * _weather_mix
-		env.ambient_light_color = LIGHT[biome][1] * _weather_mix
-	sun.light_energy = lerpf(sun.light_energy, _sun_target, smoothing)

@@ -1,6 +1,6 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://dw4mru3r5bhro"]
 
-[ext_resource type="Script" path="res://tests/river_landscape_check.gd" id="1"]
+[ext_resource type="Script" uid="uid://cmnyh7plset76" path="res://tests/river_landscape_check.gd" id="1"]
 
-[node name="RiverLandscapeCheck" type="Node"]
+[node name="RiverLandscapeCheck" type="Node" unique_id=1939161060]
 script = ExtResource("1")

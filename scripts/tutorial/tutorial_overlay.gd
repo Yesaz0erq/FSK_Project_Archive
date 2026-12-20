@@ -17,8 +17,6 @@ enum Hint { NONE, TILES, SECTOR, INTRO }
 enum Gesture { HOLD_RIGHT, RELEASE_RIGHT, CLICK_LEFT }
 var _hint := Hint.NONE
 var _cells: Array = []
-var _left := false
-var _counts := {}
 var _age := 0.0
 var _cursor_outline := PackedVector2Array()
 var _view: Node3D
@@ -52,10 +50,8 @@ func _exit_tree() -> void:
 	if DisplayServer.get_name() != "headless":
 		Input.set_custom_mouse_cursor(null, Input.CURSOR_ARROW)
 
-func show_tiles(cells: Array, left_click: bool, counts: Dictionary) -> void:
+func show_tiles(cells: Array) -> void:
 	_cells = cells.duplicate()
-	_left = left_click
-	_counts = counts
 	_set_hint(Hint.TILES)
 
 func show_sector() -> void:
@@ -64,8 +60,8 @@ func show_sector() -> void:
 func show_intro(cell: Vector2i, machine_id: String) -> void:
 	_intro_cell = cell
 	var machine: Dictionary = Data.machines[machine_id]
-	_title.text = tr(str(machine.name))
-	_description.text = tr(str(machine.description))
+	_title.text = str(machine.name)
+	_description.text = str(machine.description) + "\n" + str(machine.deployment.instructions)
 	_portrait.texture = Art.machine(machine_id)
 	_set_hint(Hint.INTRO)
 	_position_card()
@@ -96,7 +92,6 @@ func _draw() -> void:
 	match _hint:
 		Hint.TILES:
 			var centers := PackedVector2Array()
-			var counts := PackedStringArray()
 			for cell: Vector2i in _cells:
 				var tile: MeshInstance3D = _view._tiles.get(cell)
 				if not is_instance_valid(tile): continue
@@ -105,19 +100,18 @@ func _draw() -> void:
 					contour.append(_project(tile.to_global(corner)))
 				_outline(contour, pulse)
 				centers.append((contour[0] + contour[2]) * .5)
-				counts.append(_counts.get(cell, ""))
 			for i in centers.size():
 				var tip := centers[i].round()
 				var left_side := centers.size() == 2 and tip.x < centers[1-i].x
 				_draw_pointer(tip, pulse)
-				_mouse(self, tip + (Vector2(-34, 3) if left_side else Vector2(29, 3)), Gesture.CLICK_LEFT if _left else Gesture.HOLD_RIGHT, pulse, counts[i], left_side)
+				_mouse(self, tip + (Vector2(-34, 3) if left_side else Vector2(29, 3)), Gesture.HOLD_RIGHT, pulse)
 		Hint.SECTOR:
 			if not _radial.active: return
 			for i in _radial.options.size():
-				if _radial.options[i].action != "plant": continue
+				if not _radial.options[i].enabled: continue
 				var polygon: PackedVector2Array = _radial.sector_polygon(i)
 				_outline(polygon, pulse)
-				var direction := Vector2.from_angle(-PI * .5 + i * PI * .5)
+				var direction := Vector2.from_angle(_radial.sector_angle(i))
 				var radius: float = _radial.center.distance_to(polygon[3])
 				_mouse(self, _radial.center + direction * radius * .61 + Vector2(-11, 9), Gesture.RELEASE_RIGHT, pulse)
 				break
@@ -148,7 +142,7 @@ func _draw_pointer(tip: Vector2, pulse: float) -> void:
 	draw_texture(POINTER, origin)
 	_outline(outline, pulse)
 
-func _mouse(canvas: CanvasItem, origin: Vector2, gesture: Gesture, pulse: float, count := "", count_on_left := false) -> void:
+func _mouse(canvas: CanvasItem, origin: Vector2, gesture: Gesture, pulse: float) -> void:
 	var at := origin.round()
 	var rgb := JADE.lerp(IVORY, pulse)
 	var shell := PackedVector2Array([Vector2(5,0),Vector2(17,0),Vector2(22,5),
@@ -174,10 +168,6 @@ func _mouse(canvas: CanvasItem, origin: Vector2, gesture: Gesture, pulse: float,
 		canvas.draw_polyline(arrow, DARK, 4.5, true)
 		canvas.draw_line(tip, tip + Vector2.DOWN * 11, IVORY, 2, true)
 		canvas.draw_polyline(arrow, IVORY, 2, true)
-	if not count.is_empty():
-		var label_at := at + Vector2(-29 if count_on_left else 26, 23)
-		canvas.draw_string_outline(UITheme.sans, label_at, count, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, 5, DARK)
-		canvas.draw_string(UITheme.sans, label_at, count, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, IVORY)
 
 func _build_card() -> void:
 	_card = PanelContainer.new()

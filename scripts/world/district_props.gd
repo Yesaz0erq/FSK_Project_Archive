@@ -89,6 +89,8 @@ func _model(kind: String, key: String) -> ArrayMesh:
 	_st = SurfaceTool.new()
 	_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	match kind:
+		"矮草丛", "矮灌木", "life", "ember", "life_yield_herb", "life_power_fern", "life_crown_tree", "ember_yield_gravel", "ember_power_crystal", "ember_core_vein":
+			_plot_specimen(kind)
 		"elder": _elder()
 		"bough": _bough()
 		"fern": _fern()
@@ -428,3 +430,49 @@ func _frost() -> void:
 		var p := _radial(k * 2.4, sqrt(float(k)) * 0.16, 0)
 		var h := _sculpt.randf_range(0.20, 0.71)
 		_crystal(p, h, 0.09 + h * 0.13, p * 0.55, Color("77b7c7"), Color("d3f2f4"))
+
+# One cached, painted mesh per kind. Keep wild groundcover low and muted.
+func plot_mesh(kind: String) -> ArrayMesh:
+	if not _models.has(kind): _models[kind] = _model(kind, kind)
+	return _models[kind]
+
+func _plot_specimen(kind: String) -> void:
+	match kind:
+		"矮草丛":
+			for i in 8:
+				_leaf(Vector3.ZERO, i * 2.4, .24, .24 + .05 * (i % 3), .05, Color("b0bc57"))
+		"矮灌木":
+			for i in 4:
+				var tip := _radial(i * 2.4, .18, .24 + .09 * (i % 2))
+				_stick(Vector3.ZERO, tip, .045, .02, Color("6a4533"))
+				_crown(tip, .14, .12, Color("814232"), Color("cf8343"))
+		"life":
+			_stick(Vector3.ZERO, Vector3.UP * .34, .05, .03, Color("7cce73"))
+			for i in 2: _leaf(Vector3.UP * .25, PI * i + .5, .33, .29, .14, Color("b3fa79"))
+		"life_yield_herb":
+			for i in 9: _leaf(Vector3.ZERO, i * 2.4, .5, .35 + .18 * (i % 3), .14, Color("94e66e"))
+			_stick(Vector3.ZERO, Vector3.UP * .84, .04, .03, Color("589954"))
+			_crown(Vector3.UP * .84, .15, .19, Color("eda950"), Color("fff3a5"), Paint.FRUIT)
+		"life_power_fern":
+			_fern()
+			for i in 4:
+				_crown(_radial(i * 1.57, .32, .71), .13, .2, Color("319c9e"), Color("8bfff3"), Paint.QUARTZ)
+		"life_crown_tree":
+			_stick(Vector3.ZERO, Vector3.UP * 1.32, .2, .07, Color("895638"))
+			for i in 6:
+				var tip := _radial(i * 2.4, .36, .88 + .1 * i)
+				_stick(Vector3.UP * .52, tip, .09, .05, Color("bb8852"))
+				_crown(tip, .36, .4, Color("25836b"), Color("a6ef8e"))
+				_crown(tip - Vector3.UP * .29, .09, .13, Color("ffb33c"), Color("ffffae"), Paint.FRUIT)
+		"ember":
+			_crystal(Vector3.ZERO, .56, .24, Vector3.ZERO, Color("a23337"), Color("ff954c"), Paint.MAGMA)
+		"ember_yield_gravel":
+			for i in 7:
+				_basalt(_radial(i * 2.4, sqrt(float(i)) * .17, 0), .23, .58 - .06 * i, Color("ff9847"), true)
+		"ember_power_crystal", "ember_core_vein":
+			var vein := kind == "ember_core_vein"
+			for i in (8 if vein else 4):
+				var offset := _radial(i * 2.4, .35 if i > 0 else 0.0, 0)
+				_crystal(offset, (1.56 if vein else 1.12) - .12 * i, .24, offset * .55,
+					Color("993044"), Color("ffbf4e") if vein else Color("ff6640"), Paint.MAGMA)
+			if vein: _crown(Vector3.UP * .65, .46, .48, Color("de4328"), Color("ffec7d"), Paint.MAGMA)

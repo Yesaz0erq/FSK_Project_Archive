@@ -282,7 +282,7 @@ func is_water_at(x: float, z: float) -> bool:
 	var ox := _source_x(p.x,p.y,true)
 	var dist := maxf(absf(ox),absf(p.y)) - EDGE
 	if dist < 0.0:
-		return Land.get_parcel(biome, _owner(ox,p.y)).land in ["sheet_river", "sheet_oasis", "sheet_river_low"]
+		return Land.is_water_terrain(Land.get_parcel(biome, _owner(ox,p.y)).land)
 	if dist < 1.5: return int(_borders[_owner(ox,p.y)].kind) in [3,5,6]
 	if _channel_distance(p.x,p.y) > 0.0: return false
 	return _level(_reach(ox,p.y)) > 0.21
@@ -297,7 +297,7 @@ func refresh_boundary(cell: Vector2i) -> void:
 func _rebuild_margin() -> void:
 	if not _refresh_pending: return
 	_refresh_pending = false
-	_update_levels()
+	if Land.ENABLE_RIVER_TIDE_FLOW: _update_levels()
 	_lip.mesh = _build_surface(true)
 	margin_rebuilt.emit()
 

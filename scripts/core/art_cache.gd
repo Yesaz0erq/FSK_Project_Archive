@@ -48,24 +48,14 @@ func _missing_machine(portrait: bool) -> Texture2D:
 	return _cache[key]
 
 func item(id: String) -> Texture2D:
+	if id.ends_with("_canister"): return UITheme.icon("canister", Data.item_color(id))
+	if id in ["machine_frame", "silence", "eternity"]: return UITheme.icon(id, Data.item_color(id))
 	var path := "res://assets/items/%s.svg" % id
 	if _cache.has(path): return _cache[path]
-	if not id.is_valid_identifier() or not ResourceLoader.exists(path):
-		path = "res://assets/items/_fallback.svg"
-	_cache[path] = load(path) as Texture2D
-	return _cache[path]
-
-func svg(path: String, scale: float = 1.0) -> Texture2D:
-	return _load(path, scale, "")
-
-func _load(path: String, scale: float, fallback: String) -> Texture2D:
-	var key: String = "%s@%.2f" % [path, scale]
-	if _cache.has(key): return _cache[key]
-	var p: String = path if FileAccess.file_exists(path) else fallback
-	if p == "" or not FileAccess.file_exists(p): return null
-	var img := Image.new()
-	if img.load_svg_from_string(FileAccess.get_file_as_string(p), scale) != OK: return null
-	img.generate_mipmaps()
-	var tex := ImageTexture.create_from_image(img)
-	_cache[key] = tex
-	return tex
+	if id.is_valid_identifier() and ResourceLoader.exists(path):
+		_cache[path] = load(path) as Texture2D
+		return _cache[path]
+	var fallback_path := "res://assets/items/_fallback.svg"
+	if not _cache.has(fallback_path):
+		_cache[fallback_path] = load(fallback_path) as Texture2D
+	return _cache[fallback_path]

@@ -1,4 +1,4 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://dhq52ggy5nvv8"]
 
 [ext_resource type="ArrayMesh" path="res://assets/models/terrain/sheet_oasis.tres" id="1_wele8"]
 
