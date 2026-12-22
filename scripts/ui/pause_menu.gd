@@ -2,6 +2,7 @@ extends Control
 signal return_to_title
 const ArchiveMark := preload("res://scripts/ui/archive_mark.gd")
 const RenderLayout := preload("res://scripts/world/machine_sprites.gd")
+const CodexPBRShader := preload("res://assets/shaders/codex_sprite_pbr.gdshader")
 var active: bool = false
 var allow_save := true
 var _was_paused: bool = false
@@ -12,11 +13,13 @@ var _codex_info: VBoxContainer
 var _machine_buttons: Dictionary = {}
 
 var _portrait: TextureRect
+var _portrait_pbr: ShaderMaterial
 var _pose: AtlasTexture
 var _play_button: Button
 var _preview_id := ""
 var _angle := 0
 var _elapsed := 0.0
+var _light_phase := 0.0
 var _playing := false
 
 func _caption(chinese: String, english: String) -> String:
@@ -184,7 +187,11 @@ func _show_machine(id: String) -> void:
 	_portrait.custom_minimum_size.y = 225
 	_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_portrait_pbr = ShaderMaterial.new()
+	_portrait_pbr.shader = CodexPBRShader
+	_apply_codex_pbr(true)
 	_codex_info.add_child(_portrait)
+	set_process(true)
 	var controls := HBoxContainer.new()
 	controls.alignment = BoxContainer.ALIGNMENT_CENTER
 	controls.add_theme_constant_override("separation", 8)
@@ -235,22 +242,61 @@ func _turn_preview(direction: int) -> void:
 func _toggle_play(on: bool) -> void:
 	_playing = on
 	_play_button.text = _caption("暂停演示", "Pause motion") if on else _caption("演示运转", "Play motion")
-	set_process(on)
+	set_process(_codex.visible)
 	_update_preview()
+
+func _apply_codex_pbr(portrait: bool) -> void:
+	if _portrait == null or _portrait_pbr == null: return
+	var albedo := Art.machine_layer(_preview_id, "albedo", portrait)
+	var normal := Art.machine_layer(_preview_id, "normal", portrait)
+	var orm := Art.machine_layer(_preview_id, "orm", portrait)
+	if albedo != null and normal != null and orm != null:
+		_portrait_pbr.set_shader_parameter("normal_map", normal)
+		_portrait_pbr.set_shader_parameter("orm_map", orm)
+		_portrait.material = _portrait_pbr
+		if portrait:
+			_portrait.texture = albedo
+		else:
+			if _pose == null:
+				_pose = AtlasTexture.new()
+				_pose.filter_clip = true
+			_pose.atlas = albedo
+			var frame := floori(_elapsed) % RenderLayout.POSES
+			_pose.region = Rect2i(Vector2i(frame, _angle) * RenderLayout.FRAME, RenderLayout.FRAME)
+			_portrait.texture = _pose
+	else:
+		_portrait.material = null
+		if portrait:
+			_portrait.texture = Art.machine(_preview_id)
+		else:
+			if _pose == null:
+				_pose = AtlasTexture.new()
+				_pose.filter_clip = true
+			_pose.atlas = Art.machine_sheet(_preview_id)
+			var frame := floori(_elapsed) % RenderLayout.POSES
+			_pose.region = Rect2i(Vector2i(frame, _angle) * RenderLayout.FRAME, RenderLayout.FRAME)
+			_portrait.texture = _pose
 
 func _update_preview() -> void:
 	if _angle == 0 and not _playing and _elapsed == 0.0:
-		_portrait.texture = Art.machine(_preview_id)
+		_apply_codex_pbr(true)
 		return
-	if _pose == null:
-		_pose = AtlasTexture.new()
-		_pose.atlas = Art.machine_sheet(_preview_id)
-		_pose.filter_clip = true
-	var frame := floori(_elapsed) % RenderLayout.POSES
-	_pose.region = Rect2i(Vector2i(frame, _angle) * RenderLayout.FRAME, RenderLayout.FRAME)
-	_portrait.texture = _pose
+	_apply_codex_pbr(false)
 
 func _process(delta: float) -> void:
+	_light_phase = fmod(_light_phase + delta * 0.75, TAU)
+	if _portrait != null and _portrait.material == _portrait_pbr:
+		# Live 2D normal-map lighting sweeps softly (or follows cursor when hovering portrait).
+		var rect := _portrait.get_global_rect()
+		var mouse := get_viewport().get_mouse_position()
+		var light_dir: Vector3
+		if rect.has_point(mouse) and rect.size.x > 1.0 and rect.size.y > 1.0:
+			var rel := ((mouse - rect.position) / rect.size) * 2.0 - Vector2.ONE
+			light_dir = Vector3(clampf(rel.x * 1.15, -0.85, 0.85), clampf(-rel.y * 1.15, -0.75, 0.85), 0.72).normalized()
+		else:
+			light_dir = Vector3(cos(_light_phase) * 0.58 - 0.18, 0.44 + sin(_light_phase * 0.5) * 0.18, 0.68).normalized()
+		_portrait_pbr.set_shader_parameter("key_dir", light_dir)
+	if not _playing: return
 	var previous := floori(_elapsed)
 	_elapsed = fmod(_elapsed + delta * 8.0, float(RenderLayout.POSES))
 	if previous != floori(_elapsed):

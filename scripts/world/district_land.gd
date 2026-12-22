@@ -336,11 +336,6 @@ func _build_surface(margin: bool) -> ArrayMesh:
 				attrs.append(Vector2(kind, _reach(ox,z) if absf(mid.y) >= EDGE else 0.0))
 				if margin:
 					var point := Vector3(_source_x(ox,z,false), _height(ox,z,info), z)
-					# Parcel tops are bevelled: close the 0.005-unit lip between
-					# their actual edges and the nominal 1.6-unit lattice.
-					if maxf(absf(ox),absf(z)) < EDGE + 0.001:
-						if absf(ox) > EDGE - 0.001: point.x -= signf(ox) * 0.0051
-						if absf(z) > EDGE - 0.001: point.z -= signf(z) * 0.0051
 					vertices.append(point)
 					var local := _world_point(ox,z) / TILE + Vector2(5.5,5.5) - Vector2(paint_cell)
 					uvs.append(uv_rect.position + uv_rect.size * local.clamp(Vector2.ZERO,Vector2.ONE))

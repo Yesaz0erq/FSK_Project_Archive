@@ -25,6 +25,7 @@ Data="*res://scripts/core/data_catalog.gd"
 Land="*res://scripts/core/land_system.gd"
 Sim="*res://scripts/core/simulation.gd"
 Art="*res://scripts/core/art_cache.gd"
+MCPRuntimeServer="*res://addons/godot_mcp_toolkit/runtime/mcp_runtime_server.gd"
 
 [display]
 
@@ -35,9 +36,12 @@ window/size/window_height_override=864
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/godot_mcp_toolkit/plugin.cfg")
+
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
-anti_aliasing/quality/msaa_3d=2
-environment/defaults/default_clear_color=Color(0.11, 0.1, 0.12, 1)
+environment/defaults/default_clear_color=Color(0.04, 0.045, 0.065, 1)

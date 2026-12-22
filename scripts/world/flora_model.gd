@@ -2,6 +2,8 @@ extends Node3D
 ## Rigid meshes share one draw surface per moving organ. Pivots retain the
 ## axes, local rest transforms and phase offsets from the source model.
 const PAINT := preload("res://assets/models/flora/surface_paint.tres")
+# Dead Cells style pose-to-pose stepped cadence (discrete frames per cycle).
+const POSE_STEPS := 16.0
 static var _finishes: Dictionary = {}
 var _joints: Array[Dictionary] = []
 var _meshes: Array[MeshInstance3D] = []
@@ -16,9 +18,10 @@ func _ready() -> void:
 	pose(0.0)
 
 func pose(cycles: float) -> void:
+	var stepped := floorf(cycles * POSE_STEPS) / POSE_STEPS
 	for joint: Dictionary in _joints:
 		var next: Transform3D = joint.rest
-		var angle := TAU * (cycles + float(joint.offset))
+		var angle := TAU * (stepped + float(joint.offset))
 		var axis: Vector3 = joint.axis
 		var amount: float = joint.amount
 		if joint.kind == "slide":

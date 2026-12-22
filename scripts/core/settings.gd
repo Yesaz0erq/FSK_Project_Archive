@@ -1,9 +1,12 @@
 extends Node
 
+signal display_style_changed
+
 const PATH := "user://settings.cfg"
 var language: String = "zh_CN"
 var fullscreen: bool = false
 var vsync: bool = true
+var pixel_scale: int = 2
 var camera_speed: float = 1.0
 var autosave_seconds: float = 120.0
 var tide_seconds: float = 30.0
@@ -18,6 +21,7 @@ func _ready() -> void:
 		language = str(cfg.get_value("game", "language", "zh_CN"))
 		fullscreen = bool(cfg.get_value("game", "fullscreen", false))
 		vsync = bool(cfg.get_value("game", "vsync", true))
+		pixel_scale = clampi(int(cfg.get_value("game", "pixel_scale", 2)), 2, 4)
 		camera_speed = clampf(float(cfg.get_value("game", "camera_speed", 1.0)), 0.25, 3.0)
 		autosave_seconds = clampf(float(cfg.get_value("game", "autosave_seconds", 120.0)), 0, 3600)
 		tide_seconds = clampf(float(cfg.get_value("game", "tide_seconds", 30.0)), 0, 3600)
@@ -141,6 +145,18 @@ func open() -> void:
 	sync.text = tr("VSync")
 	sync.button_pressed = vsync
 	display.add_child(sync)
+	var scale_row := HBoxContainer.new()
+	display.add_child(scale_row)
+	var scale_caption := UITheme.label(tr("Pixel scale"), 15)
+	scale_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scale_row.add_child(scale_caption)
+	var scale_opt := OptionButton.new()
+	scale_opt.custom_minimum_size = Vector2(180, 38)
+	scale_opt.add_item(tr("2× Fine HD-2D"))
+	scale_opt.add_item(tr("3× Standard Pixel"))
+	scale_opt.add_item(tr("4× Retro Chunky"))
+	scale_opt.selected = clampi(pixel_scale - 2, 0, 2)
+	scale_row.add_child(scale_opt)
 	display.add_child(HSeparator.new())
 	var speed := _number(display, "Camera speed", camera_speed, 0.25, 3, 0.25)
 	var autosave := _number(timing, "Autosave seconds (0 = off)", autosave_seconds, 0, 3600, 10)
@@ -163,17 +179,21 @@ func open() -> void:
 	row.add_child(save)
 	save.pressed.connect(func() -> void:
 		var changed_language: bool = language != ("zh_CN" if lang.selected == 0 else "en")
+		var changed_scale: bool = pixel_scale != (scale_opt.selected + 2)
 		language = "zh_CN" if lang.selected == 0 else "en"
 		fullscreen = full.button_pressed
 		vsync = sync.button_pressed
+		pixel_scale = clampi(scale_opt.selected + 2, 2, 4)
 		camera_speed = speed.value
 		autosave_seconds = autosave.value
 		tide_seconds = tide.value
 		var cfg := ConfigFile.new()
-		for key in ["language", "fullscreen", "vsync", "camera_speed", "autosave_seconds", "tide_seconds"]:
+		for key in ["language", "fullscreen", "vsync", "pixel_scale", "camera_speed", "autosave_seconds", "tide_seconds"]:
 			cfg.set_value("game", key, get(key))
 		cfg.save(PATH)
 		apply_display()
+		if changed_scale:
+			display_style_changed.emit()
 		close.call()
 		if changed_language:
 			get_tree().reload_current_scene.call_deferred()

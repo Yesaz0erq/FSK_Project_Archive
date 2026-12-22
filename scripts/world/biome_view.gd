@@ -23,8 +23,39 @@ const SHOWCASE_ZOOM := 28.0
 const SceneryScript := preload("res://scripts/world/scenery.gd")
 const FocusShader := preload("res://assets/shaders/parcel_focus.gdshader")
 const TideCrestShader := preload("res://assets/shaders/tide_crest.gdshader")
+const PixelPresentShader := preload("res://assets/shaders/pixel_present.gdshader")
 const RootShadow := preload("res://assets/models/flora/root_shadow.tres")
 const TerrainSurface := preload("res://assets/models/terrain/terrain_surface.gd")
+const PIXEL_GRADE := {
+	"forest": {
+		"shadow": Color("121225"),
+		"mid": Color("fcf3ff"),
+		"highlight": Color("ffdfa0"),
+		"bloom": 0.30,
+		"vignette": 0.24,
+	},
+	"desert": {
+		"shadow": Color("1b1228"),
+		"mid": Color("fbf4ec"),
+		"highlight": Color("ffd494"),
+		"bloom": 0.28,
+		"vignette": 0.24,
+	},
+	"volcano": {
+		"shadow": Color("161124"),
+		"mid": Color("f6ecee"),
+		"highlight": Color("ff9d6e"),
+		"bloom": 0.36,
+		"vignette": 0.27,
+	},
+	"snow": {
+		"shadow": Color("111734"),
+		"mid": Color("f2f7ff"),
+		"highlight": Color("d8f3ff"),
+		"bloom": 0.30,
+		"vignette": 0.22,
+	},
+}
 
 var biome: String = "forest"
 var showcase: bool = false
@@ -36,6 +67,16 @@ var selected_cell := Vector2i(-1, -1)
 
 var scenery: Node3D
 var camera: Camera3D
+var _pixel_vp: SubViewport
+var _pixel_camera: Camera3D
+var _pixel_layer: CanvasLayer
+var _pixel_rect: TextureRect
+var _pixel_mat: ShaderMaterial
+var _label_layer: CanvasLayer
+var _label_root: Control
+var _world_labels: Array[Dictionary] = []
+var _output_size := Vector2.ZERO
+var _last_pixel_scale := -1
 var _pivot: Node3D
 var _yaw: float = 45.0
 var _yaw_target: float = 45.0
@@ -78,18 +119,23 @@ func setup(biome_id: String, is_showcase: bool = false) -> void:
 	scenery.build(biome, Land.world_seed)
 	_specimens = scenery.get_node("WoodlandAndRock")
 	_build_camera()
+	_build_pixel_pipeline()
+	_build_label_layer()
 	_grid_root = Node3D.new()
 	add_child(_grid_root)
 	_machine_root = Node3D.new()
 	add_child(_machine_root)
 	_build_tiles()
-	_hover_frame = _frame(Color("b6fff2"), false)
-	_select_frame = _frame(Color("ffdb8d"), true)
+	_hover_frame = _frame(Color("a8fff1"), false)
+	_select_frame = _frame(Color("ffde84"), true)
 	_aura_preview = Node3D.new()
 	add_child(_aura_preview)
 	_refresh_growth_visuals()
 	_on_frames_changed(biome)
 	refresh_machines()
+	_apply_camera()
+	_sync_world_labels()
+	Settings.display_style_changed.connect(_on_display_style_changed)
 	Land.parcels_changed.connect(_on_parcels_changed)
 	Land.tide_tile_changed.connect(_on_tide_tile)
 	Land.tide_tile_transformed.connect(_on_tide_transform)
@@ -98,6 +144,15 @@ func setup(biome_id: String, is_showcase: bool = false) -> void:
 	Sim.machine_cycled.connect(_on_machine_cycled)
 	Sim.cultivations_changed.connect(_on_growth_changed)
 	Sim.frames_changed.connect(_on_frames_changed)
+
+func _exit_tree() -> void:
+	if Settings.display_style_changed.is_connected(_on_display_style_changed):
+		Settings.display_style_changed.disconnect(_on_display_style_changed)
+
+func _on_display_style_changed() -> void:
+	_last_pixel_scale = -1
+	_sync_pixel_viewport()
+	_sync_pixel_camera()
 
 func _on_growth_changed(b: String) -> void:
 	if b == biome:
@@ -108,7 +163,7 @@ func _on_growth_changed(b: String) -> void:
 static func cell_to_world(cell: Vector2i) -> Vector3:
 	return Vector3((cell.x - 5) * TILE, 0.0, (cell.y - 5) * TILE)
 
-# ------------------------------------------------------------------ camera
+# ------------------------------------------------------------------ camera & 3D-to-2D pixel pipeline
 func _build_camera() -> void:
 	_pivot = Node3D.new()
 	add_child(_pivot)
@@ -117,9 +172,107 @@ func _build_camera() -> void:
 	camera.size = _zoom
 	camera.near = 1.0
 	camera.far = 200.0
+	# Main camera provides exact native-screen projection & picking while the
+	# dedicated pixel SubViewport renders all 3D geometry without MSAA.
+	camera.cull_mask = 0
 	_pivot.add_child(camera)
 	_apply_camera()
 	camera.current = true
+
+func _build_pixel_pipeline() -> void:
+	_pixel_vp = SubViewport.new()
+	_pixel_vp.name = "Pixel3DViewport"
+	_pixel_vp.own_world_3d = false
+	_pixel_vp.transparent_bg = false
+	_pixel_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_pixel_vp.msaa_3d = Viewport.MSAA_DISABLED
+	_pixel_vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	_pixel_vp.use_taa = false
+	_pixel_vp.snap_2d_transforms_to_pixel = true
+	_pixel_vp.snap_2d_vertices_to_pixel = true
+	add_child(_pixel_vp)
+
+	_pixel_camera = Camera3D.new()
+	_pixel_camera.name = "PixelCamera3D"
+	_pixel_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	_pixel_camera.near = 1.0
+	_pixel_camera.far = 200.0
+	_pixel_camera.cull_mask = 1
+	_pixel_vp.add_child(_pixel_camera)
+	_pixel_camera.current = true
+
+	_pixel_layer = CanvasLayer.new()
+	_pixel_layer.name = "Pixel3DPresent"
+	_pixel_layer.layer = 1
+	add_child(_pixel_layer)
+
+	_pixel_rect = TextureRect.new()
+	_pixel_rect.name = "PixelCanvas"
+	_pixel_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pixel_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pixel_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_pixel_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_pixel_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	_pixel_rect.texture = _pixel_vp.get_texture()
+
+	_pixel_mat = ShaderMaterial.new()
+	_pixel_mat.shader = PixelPresentShader
+	var grade: Dictionary = PIXEL_GRADE.get(biome, PIXEL_GRADE.forest)
+	_pixel_mat.set_shader_parameter("shadow_tint", grade.shadow)
+	_pixel_mat.set_shader_parameter("mid_tint", grade.mid)
+	_pixel_mat.set_shader_parameter("highlight_tint", grade.highlight)
+	_pixel_mat.set_shader_parameter("bloom_strength", grade.bloom)
+	_pixel_mat.set_shader_parameter("vignette_strength", grade.vignette)
+	_pixel_rect.material = _pixel_mat
+	_pixel_layer.add_child(_pixel_rect)
+	_sync_pixel_viewport()
+
+func _build_label_layer() -> void:
+	_label_layer = CanvasLayer.new()
+	_label_layer.name = "WorldBadges"
+	_label_layer.layer = 2
+	add_child(_label_layer)
+	_label_root = Control.new()
+	_label_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_label_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_label_layer.add_child(_label_root)
+
+func _sync_pixel_viewport() -> void:
+	if _pixel_vp == null: return
+	# canvas_items keeps a logical HUD size even when the physical framebuffer changes.
+	var pixels := Vector2(get_window().size).max(Vector2(64, 64))
+	var scale_i: int = clampi(Settings.pixel_scale, 2, 4)
+	if pixels == _output_size and scale_i == _last_pixel_scale: return
+	_output_size = pixels
+	_last_pixel_scale = scale_i
+	var logical := pixels / float(scale_i)
+	var vp_size := Vector2i(maxi(16, ceili(logical.x) + 2), maxi(16, ceili(logical.y) + 2))
+	_pixel_vp.size = vp_size
+	_pixel_mat.set_shader_parameter("pixel_scale", float(scale_i))
+	_pixel_mat.set_shader_parameter("vp_size", Vector2(vp_size))
+
+func _sync_pixel_camera() -> void:
+	if _pixel_camera == null or _pixel_vp == null: return
+	_sync_pixel_viewport()
+	var scale_f := float(clampi(Settings.pixel_scale, 2, 4))
+	var vp_h := float(maxi(16, _pixel_vp.size.y))
+	var texel_world := _zoom * scale_f / _output_size.y
+	_pixel_camera.size = texel_world * vp_h
+
+	var cam_xf := camera.global_transform
+	var basis3 := cam_xf.basis
+	var origin := cam_xf.origin
+	var rx := origin.dot(basis3.x)
+	var ry := origin.dot(basis3.y)
+	var rz := origin.dot(basis3.z)
+	var snapped_rx := roundf(rx / texel_world) * texel_world
+	var snapped_ry := roundf(ry / texel_world) * texel_world
+	var rem := Vector2((rx - snapped_rx) / texel_world, (ry - snapped_ry) / texel_world)
+	_pixel_camera.global_transform = Transform3D(
+		basis3,
+		basis3.x * snapped_rx + basis3.y * snapped_ry + basis3.z * rz
+	)
+	_pixel_mat.set_shader_parameter("texel_offset", rem)
 
 func _apply_camera() -> void:
 	var pitch: float = deg_to_rad(33.0)
@@ -128,6 +281,7 @@ func _apply_camera() -> void:
 	camera.position = Vector3(0, sin(pitch) * 60.0, cos(pitch) * 60.0)
 	camera.rotation = Vector3(-pitch, 0, 0)
 	camera.size = _zoom
+	_sync_pixel_camera()
 
 func rotate_view(step: int) -> void:
 	_yaw_target += 90.0 * step
@@ -203,7 +357,9 @@ func _build_tiles() -> void:
 			var base: Vector3 = cell_to_world(c)
 			var tile := MeshInstance3D.new()
 			_set_tile_model(tile, str(parcel.land), c)
-			tile.scale = Vector3(1.0392, 1.0, 1.0392)
+			# Meet adjoining faces exactly, including the outer valley margin.
+			var span := tile.mesh.get_aabb().size
+			tile.scale = Vector3(TILE / span.x, 1.0, TILE / span.z)
 			tile.position = base + Vector3(0, h - 0.31 - ENTRY_DEPTH, 0)
 			_grid_root.add_child(tile)
 			_tiles[c] = tile
@@ -256,9 +412,13 @@ func _sync_ground_marks(cell: Vector2i, p: Dictionary) -> void:
 		if p.attachment != "":
 			var prop := MeshInstance3D.new()
 			prop.name = "Wild"
-			prop.mesh = _specimens.plot_mesh(p.attachment)
-			prop.position.y = .315
-			prop.rotation.y = float(hash(cell) % 32) * .19
+			# Keep the silhouette inside the cell and the same after a tide or reload.
+			var variety := hash([Land.world_seed, biome, cell])
+			prop.mesh = _specimens.plot_mesh(p.attachment, variety % 4)
+			var angle := float((variety >> 2) & 63) * TAU / 64.0
+			prop.rotation.y = angle
+			prop.position = Vector3(0.09, 0.315, 0.0).rotated(Vector3.UP, angle)
+			prop.scale = Vector3.ONE * (0.90 + 0.022 * float((variety >> 8) & 15))
 			tile.add_child(prop)
 	if tile.get_meta("stable", false) != p.stabilized:
 		tile.set_meta("stable", p.stabilized)
@@ -387,10 +547,11 @@ func _make_machine_node(m: Dictionary) -> Dictionary:
 	root.add_child(badge)
 	var node: Dictionary = {"type": m.type, "cell": m.cell, "root": root, "model": model, "badge": badge, "phase": randf() * TAU, "playhead": 0.0}
 	var light := OmniLight3D.new()
-	light.light_color = {"propagator": Color("e4cf76"), "collector": Color("9cf2c6"), "extractor": Color("85d9ee")}[m.type]
-	light.omni_range = 2.7
+	light.light_color = {"propagator": Color("f5cf74"), "collector": Color("7bf6d0"), "extractor": Color("74e4ff")}[m.type]
+	light.omni_range = 4.6
+	light.omni_attenuation = 1.15
 	light.light_energy = 0.0
-	light.position = Vector3(0, 1.0, 0.3)
+	light.position = Vector3(0, 1.15, 0.25)
 	root.add_child(light)
 	node.light = light
 	node.pulse = 0.0
@@ -463,11 +624,58 @@ func _label(text: String, pos: Vector3, color: Color, size: int) -> Label3D:
 	l.pixel_size = 0.006
 	l.modulate = color
 	l.outline_size = 8
-	l.outline_modulate = Color("1a1416")
+	l.outline_modulate = Color("120e14")
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	l.no_depth_test = true
 	l.render_priority = 5
+	# Hide from the low-res 3D pixel camera; projected crisply in native 2D instead.
+	l.layers = 2
+	if _label_root != null:
+		var badge := Label.new()
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		badge.add_theme_font_override("font", _label_font)
+		badge.add_theme_font_size_override("font_size", clampi(roundi(size * 0.52), 12, 18))
+		badge.add_theme_color_override("font_outline_color", Color("0c0a10ee"))
+		badge.add_theme_constant_override("outline_size", 4)
+		badge.visible = false
+		_label_root.add_child(badge)
+		_world_labels.append({"source": l, "view": badge})
 	return l
+
+func _sync_world_labels() -> void:
+	if _label_root == null or camera == null: return
+	var bounds := Rect2(Vector2(-120, -40), get_viewport().get_visible_rect().size + Vector2(240, 80))
+	var i := _world_labels.size() - 1
+	while i >= 0:
+		var entry: Dictionary = _world_labels[i]
+		var src_var: Variant = entry.source
+		var view_var: Variant = entry.view
+		if not is_instance_valid(src_var):
+			if is_instance_valid(view_var): (view_var as Node).queue_free()
+			_world_labels.remove_at(i)
+			i -= 1
+			continue
+		if not is_instance_valid(view_var):
+			_world_labels.remove_at(i)
+			i -= 1
+			continue
+		var src: Label3D = src_var
+		var view_lbl: Label = view_var
+		if not src.is_inside_tree() or not src.is_visible_in_tree() or src.text.is_empty() or src.modulate.a <= 0.01:
+			view_lbl.visible = false
+		else:
+			var pt := camera.unproject_position(src.global_position)
+			if bounds.has_point(pt):
+				if view_lbl.text != src.text:
+					view_lbl.text = src.text
+					view_lbl.reset_size()
+				view_lbl.modulate = src.modulate
+				view_lbl.position = (pt - view_lbl.size * Vector2(0.5, 1.0)).round()
+				view_lbl.visible = true
+			else:
+				view_lbl.visible = false
+		i -= 1
 
 # ------------------------------------------------------------------ per frame
 func _process(delta: float) -> void:
@@ -496,7 +704,7 @@ func _process(delta: float) -> void:
 			n.model.pose(n.playhead)
 		if n.has("light"):
 			var flicker := sin(float(n.playhead) * TAU + float(n.phase))
-			var target := 0.38 + 0.1 * flicker + float(n.pulse) if rate > 0.0 else 0.0
+			var target := 0.92 + 0.22 * flicker + float(n.pulse) * 1.4 if rate > 0.0 else 0.14
 			n.light.light_energy = lerpf(n.light.light_energy, target, 1.0 - exp(-4.0 * delta * sim_speed))
 	_badge_timer -= delta
 	if _badge_timer <= 0.0:
@@ -504,6 +712,7 @@ func _process(delta: float) -> void:
 		_update_frame_labels()
 		for m2: Dictionary in (showcase_machines.values() if showcase else Sim.machines_in(biome)):
 			if _machine_nodes.has(m2.uid): _update_machine_node(m2)
+	_sync_world_labels()
 
 func _begin_tide_motion(cell: Vector2i, new_id: String) -> Tween:
 	var tile: MeshInstance3D = _tiles[cell]

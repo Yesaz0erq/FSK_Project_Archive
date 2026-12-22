@@ -3,6 +3,8 @@ extends Node
 
 const BiomeViewScript := preload("res://scripts/world/biome_view.gd")
 const ArchiveMark := preload("res://scripts/ui/archive_mark.gd")
+const MENU_CENTER := 263.0
+const MENU_HALF_WIDTH := 205.0
 var _seed_edit: LineEdit
 var _view: Node3D
 
@@ -13,7 +15,9 @@ func _ready() -> void:
 	_view = BiomeViewScript.new()
 	add_child(_view)
 	_view.setup(biome, true)
-	_view._pan = Vector3(-2.4,0,2.4)
+	_view._zoom_target = 25.0
+	_update_pan()
+	_view._camera_pan = _view._pan
 	_decorate_showcase(biome)
 	var layer := CanvasLayer.new()
 	layer.layer = 5 # Draw after the world grading layer; never resample UI or text.
@@ -25,70 +29,77 @@ func _ready() -> void:
 	layer.add_child(root)
 	var p := PanelContainer.new()
 	p.set_anchors_preset(Control.PRESET_CENTER_LEFT)
-	p.offset_left = 58
-	p.offset_right = 468
-	p.offset_top = -272
-	p.offset_bottom = 272
+	p.offset_left = MENU_CENTER - MENU_HALF_WIDTH
+	p.offset_right = MENU_CENTER + MENU_HALF_WIDTH
+	p.offset_top = -286
+	p.offset_bottom = 286
 	p.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	root.add_child(p)
 	var curtain := ColorRect.new()
 	curtain.z_index = -1
 	curtain.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(curtain)
-	curtain.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	curtain.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	curtain.offset_right = 680
 	var paper := ShaderMaterial.new()
 	paper.shader = preload("res://assets/shaders/title_canvas.gdshader")
+	var accent := Data.palette(biome, "accent")
+	paper.set_shader_parameter("glass_color", accent)
+	paper.set_shader_parameter("panel_center", MENU_CENTER)
 	curtain.material = paper
-	var update_size := func() -> void: paper.set_shader_parameter("surface_size", root.size)
-	root.resized.connect(update_size)
+	var update_size := func() -> void: paper.set_shader_parameter("surface_size", curtain.size)
+	curtain.resized.connect(update_size)
 	update_size.call()
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 13)
+	v.add_theme_constant_override("separation", 17)
 	p.add_child(v)
-	var masthead := HBoxContainer.new()
-	masthead.add_theme_constant_override("separation", 16)
-	v.add_child(masthead)
+	# Align the animated seed with the transom in the curtain shader.
 	var mark := ArchiveMark.new()
-	mark.custom_minimum_size = Vector2(68, 76)
-	masthead.add_child(mark)
+	root.add_child(mark)
+	mark.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+	mark.offset_left = MENU_CENTER - 34
+	mark.offset_right = MENU_CENTER + 34
+	mark.offset_top = -388
+	mark.offset_bottom = -312
+	UITheme.reveal(mark, 0.38)
 	var names := VBoxContainer.new()
-	names.alignment = BoxContainer.ALIGNMENT_CENTER
 	names.add_theme_constant_override("separation", 0)
-	masthead.add_child(names)
-	names.add_child(UITheme.label(tr("Project Archive"), 58 if Settings.language == "zh_CN" else 35, UITheme.CREAM, true))
-	if Settings.language == "zh_CN":
-		var display_font := FontVariation.new()
-		display_font.base_font = UITheme.sans
-		display_font.spacing_glyph = 3
-		var english := UITheme.label("PROJECT ARCHIVE", 13, UITheme.JADE)
-		english.add_theme_font_override("font", display_font)
-		names.add_child(english)
+	v.add_child(names)
+	var zh := Settings.language == "zh_CN"
+	names.add_child(_heading(tr("Project Archive"), 64 if zh else 40, Color("ffe9bf"), UITheme.serif, 8 if zh else 2))
+	if zh:
+		names.add_child(_heading("PROJECT ARCHIVE", 14, UITheme.JADE, UITheme.sans, 10))
 	v.add_child(HSeparator.new())
-	var sub := UITheme.label(tr("Cultivate plants and minerals.\nBuild machines and harvest with the tides."), 16, UITheme.MUTED)
+	var sub := UITheme.label(tr("Cultivate plants and minerals.\nBuild machines and harvest with the tides."), 16, Color("b5c2d0"))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(sub)
+	var gap := Control.new()
+	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(gap)
 	var actions := VBoxContainer.new()
 	actions.add_theme_constant_override("separation", 8)
 	v.add_child(actions)
 	if Sim.has_save():
-		var resume_button := _button(tr("Continue"), _continue)
-		resume_button.icon = UITheme.icon("continue")
-		actions.add_child(resume_button)
-	var start_button := _button(tr("New Game"), _new_game)
-	start_button.icon = UITheme.icon("new", UITheme.BRASS)
-	start_button.add_theme_stylebox_override("normal", UITheme.box(Color("254848"), UITheme.JADE, 5, 1, 8))
-	actions.add_child(start_button)
-	var tutorial := _button(tr("Life Tutorial"), _start_tutorial)
+		actions.add_child(_action(tr("Continue"), _continue, "continue"))
+	actions.add_child(_action(tr("New Game"), _new_game, "new", true))
+	var tutorial := _action(tr("Life Tutorial"), _start_tutorial, "glossary")
 	tutorial.name = "LifeTutorial"
 	actions.add_child(tutorial)
 	var sh := HBoxContainer.new()
-	sh.add_child(UITheme.label(tr("World seed"), 14, UITheme.MUTED))
+	sh.add_theme_constant_override("separation", 12)
+	var seed_label := UITheme.label(tr("World seed"), 14, Color("b5c2d0"))
+	seed_label.custom_minimum_size.x = 86
+	seed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sh.add_child(seed_label)
 	sh.custom_minimum_size.y = 40
 	_seed_edit = LineEdit.new()
+	_seed_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_seed_edit.text = str(randi() % 1000000)
 	_seed_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sh.add_child(_seed_edit)
 	var dice := Button.new()
+	dice.custom_minimum_size.x = 86
 	dice.text = tr("Reroll")
 	UITheme.button_motion(dice)
 	dice.pressed.connect(func() -> void: _seed_edit.text = str(randi() % 1000000))
@@ -104,14 +115,30 @@ func _ready() -> void:
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(spacer)
 	v.add_child(HSeparator.new())
-	var foot := UITheme.label(tr("Showing: %s — %s") % [Data.biome_name(biome), Data.biomes[biome].subtitle], 14, UITheme.JADE)
-	foot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	v.add_child(foot)
+	var footer := HBoxContainer.new()
+	footer.alignment = BoxContainer.ALIGNMENT_CENTER
+	footer.add_theme_constant_override("separation", 10)
+	v.add_child(footer)
+	var emblem := TextureRect.new()
+	emblem.texture = UITheme.icon(biome, accent)
+	emblem.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	emblem.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	footer.add_child(emblem)
+	var foot := UITheme.label(tr("Showing: %s — %s") % [Data.biome_name(biome), Data.biomes[biome].subtitle], 15, accent)
+	footer.add_child(foot)
 	UITheme.reveal(p, 0.38)
 	for i in v.get_child_count():
 		UITheme.reveal(v.get_child(i), 0.34, 0.03 * i)
 	var motion := p.create_tween().set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
 	motion.tween_property(p, "position:x", p.position.x, 0.5).from(p.position.x - 22.0)
+
+func _process(_delta: float) -> void:
+	_update_pan()
+
+func _update_pan() -> void:
+	# Align the orbit to the visible part of the screen as the world turns.
+	var pan: float = MENU_CENTER * _view.camera.size / maxf(get_viewport().get_visible_rect().size.y, 1.0)
+	_view._pan = -_view.camera.global_basis.x * pan
 
 func _decorate_showcase(biome: String) -> void:
 	var cells := [Vector2i(4, 3), Vector2i(7, 4), Vector2i(6, 7)]
@@ -119,6 +146,29 @@ func _decorate_showcase(biome: String) -> void:
 		var model := Sim._make_machine(Data.machine_order[i], biome, cells[i], i + 1)
 		_view.showcase_machines[model.uid] = model
 	_view.refresh_machines()
+
+func _heading(text: String, font_size: int, color: Color, base: Font, spacing: int) -> Label:
+	var heading := UITheme.label(text, font_size, color)
+	var display_font := FontVariation.new()
+	display_font.base_font = base
+	display_font.spacing_glyph = spacing
+	heading.add_theme_font_override("font", display_font)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return heading
+
+func _action(text: String, cb: Callable, glyph: String, primary: bool = false) -> Button:
+	var button := _button(text, cb)
+	button.icon = UITheme.icon(glyph, UITheme.BRASS if primary else UITheme.JADE)
+	button.add_theme_constant_override("h_separation", 4)
+	if primary: button.add_theme_color_override("font_color", Color("fff1c8"))
+	var fill := Color("1e4849") if primary else Color("192536")
+	var inks := {"normal": fill, "hover": fill.lightened(0.12), "pressed": fill.darkened(0.18)}
+	for state: String in inks:
+		var frame := UITheme.frame(inks[state], 10)
+		# Balance the icon's advance to keep captions on the masthead's axis.
+		frame.content_margin_right = 10 + button.icon.get_width() + 4
+		button.add_theme_stylebox_override(state, frame)
+	return button
 
 func _button(text: String, cb: Callable) -> Button:
 	var b := Button.new()

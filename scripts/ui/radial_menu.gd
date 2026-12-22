@@ -29,7 +29,7 @@ func _ready() -> void:
 	_hover_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hover_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_hover_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hover_label.add_theme_stylebox_override("normal", UITheme.box(Color("101b2cf2"), UITheme.BORDER, 4, 1, 6))
+	_hover_label.add_theme_stylebox_override("normal", UITheme.box(Color("0b0f17f4"), UITheme.BORDER, 4, 1, 6))
 	_hover_label.hide()
 	add_child(_hover_label)
 	get_window().focus_exited.connect(cancel)
@@ -189,11 +189,11 @@ func _draw() -> void:
 		var weight := _weights[i] if i < _weights.size() else 0.0
 		var radius := OUTER * _aperture + weight * 5.0
 		var points := sector_polygon(i)
-		var ink := Color("142638f6") if enabled else Color("152030ed")
-		var lit := Color("285653") if enabled else Color("27313d")
+		var ink := Color("0d121cf6") if enabled else Color("11151eed")
+		var lit := Color("203c3c") if enabled else Color("232731")
 		draw_colored_polygon(points, ink.lerp(lit, weight))
 		points.append(points[0])
-		var rim := UITheme.BORDER.lerp(UITheme.JADE if enabled else UITheme.MUTED, weight)
+		var rim := UITheme.BORDER.lerp(UITheme.BRASS if enabled else UITheme.MUTED, weight)
 		draw_polyline(points, rim, 1.0, true)
 		draw_arc(center, radius - 5, angle - arc_half - weight * 0.10, angle + arc_half + weight * 0.10, 6, rim, 3.0)
 		var cursor := center + Vector2.from_angle(angle) * (INNER + 11)
@@ -206,5 +206,5 @@ func _draw() -> void:
 		var scale := minf(ICON_BOX / maxf(1.0, tex_size.x), ICON_BOX / maxf(1.0, tex_size.y))
 		var draw_size := tex_size * scale
 		draw_texture_rect(icon, Rect2(icon_center - draw_size * 0.5, draw_size), false, Color.WHITE if enabled else Color("97a7b7a6"))
-	draw_circle(center, INNER - 3, Color("0c1829ef"))
+	draw_circle(center, INNER - 3, Color("090c14f2"))
 	draw_arc(center, INNER - 4, 0.0, TAU, 12, UITheme.BORDER, 1.5)

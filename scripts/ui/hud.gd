@@ -225,7 +225,7 @@ func _build_left() -> void:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
 	p.add_child(v)
-	v.add_child(UITheme.label(tr("Shared Larder"), 18, UITheme.BRASS, true))
+	v.add_child(UITheme.label(tr("Shared Larder"), 20, UITheme.BRASS, true))
 	v.add_child(HSeparator.new())
 	v.tooltip_text = tr("All four scenes share these goods.")
 	var sc := ScrollContainer.new()
@@ -264,7 +264,7 @@ func _build_left() -> void:
 		b.toggle_mode = true
 		b.focus_mode = Control.FOCUS_NONE
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.add_theme_font_size_override("font_size", 12)
+		b.add_theme_font_size_override("font_size", 14)
 		var id: String = mode[0]
 		UITheme.button_motion(b)
 		b.pressed.connect(func() -> void: set_view_mode(id))
@@ -486,11 +486,11 @@ func _refresh_inventory() -> void:
 			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			row.add_child(icon)
-			var name_l := UITheme.label(Data.item_name(id), 13)
+			var name_l := UITheme.label(Data.item_name(id), 15 if Settings.language == "zh_CN" else 13)
 			name_l.name = "ItemName"
 			name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			row.add_child(name_l)
-			var quantity := UITheme.label("", 14, UITheme.BRASS)
+			var quantity := UITheme.label("", 16, UITheme.BRASS)
 			quantity.name = "Quantity"
 			row.add_child(quantity)
 			_inv_box.add_child(row)
@@ -591,12 +591,12 @@ func _refresh_inspector() -> void:
 		status_line += (" · 潮汐翻面→%s" if zh else " · Flips -> %s") % target_name
 	elif Land.is_river_terrain(str(p.land)) and not Land.ENABLE_RIVER_TIDE_FLOW:
 		status_line += " · 静态障碍" if zh else " · Static obstacle"
-	_inspect_box.add_child(UITheme.label(status_line, 14, UITheme.JADE))
+	_inspect_box.add_child(UITheme.label(status_line, 15, UITheme.JADE))
 
 	var rule: Dictionary = Data.land_types[p.land].sheet
 	if not rule.is_empty():
 		var base_info := tr("Base: %s · Tide: %s") % [rule.base, rule.get("tide_description", rule.tide)]
-		var base_label := UITheme.label(base_info, 12, UITheme.MUTED)
+		var base_label := UITheme.label(base_info, 14, UITheme.MUTED)
 		base_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_inspect_box.add_child(base_label)
 
@@ -614,7 +614,7 @@ func _refresh_inspector() -> void:
 		_empty_plot_section(p, c)
 
 func _section(text: String) -> void:
-	var l := UITheme.label(text, 14, UITheme.BRASS, true)
+	var l := UITheme.label(text, 16, UITheme.BRASS, true)
 	_inspect_box.add_child(HSeparator.new())
 	_inspect_box.add_child(l)
 
@@ -636,7 +636,7 @@ func _empty_plot_section(p: Dictionary, c: Vector2i) -> void:
 	if sheet.attachment != "/":
 		_section("野生附着物" if zh else "Wild Attachment")
 		if str(p.attachment) != "":
-			var att_info := UITheme.label(("%s（阻挡同格播种/放机架，保留于邻格可催化生长物）" if zh else "%s (blocks same-cell planting/frames; catalyzes neighbors)") % sheet.attachment_name, 13, UITheme.CREAM)
+			var att_info := UITheme.label(("%s会阻挡本格播种和放置机架，可催化邻格生长。" if zh else "%s (blocks same-cell planting/frames; catalyzes neighbors)") % sheet.attachment_name, 14, UITheme.CREAM)
 			att_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			_inspect_box.add_child(att_info)
 			_action_button(tr("Clear attachment"), "clear", c)

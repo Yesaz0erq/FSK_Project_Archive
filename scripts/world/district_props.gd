@@ -18,7 +18,10 @@ var _st: SurfaceTool
 var _sculpt := RandomNumberGenerator.new()
 var _locations := RandomNumberGenerator.new()
 
-func build(biome: String, seed_value: int, terrain: Node3D) -> void:
+var _clearings := PackedVector2Array()
+
+func build(biome: String, seed_value: int, terrain: Node3D, clearings := PackedVector2Array()) -> void:
+	_clearings = clearings
 	var species: Array = SPECIES[biome]
 	var batches := {}
 	_locations.seed = hash("district flora:%s:%d" % [biome, seed_value])
@@ -81,6 +84,9 @@ func _place(batches: Dictionary, terrain: Node3D, kind: String, p: Vector2, size
 	size = minf(size, (clearance * 0.57 + 0.48 - maxf(0.0, y)) / maxf(0.2, bounds.end.y + extent * 0.43))
 	if size < 0.28: return
 	var basis := Basis(Vector3.UP, _locations.randf() * TAU).scaled(Vector3.ONE * size)
+	# Do this after choosing the rotation to preserve seeded placement elsewhere.
+	for clearing: Vector2 in _clearings:
+		if p.distance_to(clearing) < 1.35 + extent * size: return
 	if not batches.has(key): batches[key] = []
 	batches[key].append(Transform3D(basis, Vector3(p.x, y - 0.05 * size, p.y)))
 
@@ -431,21 +437,26 @@ func _frost() -> void:
 		var h := _sculpt.randf_range(0.20, 0.71)
 		_crystal(p, h, 0.09 + h * 0.13, p * 0.55, Color("77b7c7"), Color("d3f2f4"))
 
-# One cached, painted mesh per kind. Keep wild groundcover low and muted.
-func plot_mesh(kind: String) -> ArrayMesh:
-	if not _models.has(kind): _models[kind] = _model(kind, kind)
-	return _models[kind]
+# Crops keep their species model. Wild plants share four seeded silhouettes.
+func plot_mesh(kind: String, variety: int = 0) -> ArrayMesh:
+	var key := kind if variety == 0 else "%s_%d" % [kind, variety]
+	if not _models.has(key): _models[key] = _model(kind, key)
+	return _models[key]
 
 func _plot_specimen(kind: String) -> void:
 	match kind:
 		"矮草丛":
-			for i in 8:
-				_leaf(Vector3.ZERO, i * 2.4, .24, .24 + .05 * (i % 3), .05, Color("b0bc57"))
+			var tint := Color("78bf65").lerp(Color("dcce65"), _sculpt.randf())
+			for i in _sculpt.randi_range(7, 11):
+				var reach := _sculpt.randf_range(0.18, 0.34)
+				var height := _sculpt.randf_range(0.22, 0.44)
+				_leaf(Vector3.ZERO, i * 2.4, reach, height, 0.066, tint, 0.13)
 		"矮灌木":
-			for i in 4:
-				var tip := _radial(i * 2.4, .18, .24 + .09 * (i % 2))
+			var copper := Color("cd6332").lerp(Color("ebad56"), _sculpt.randf())
+			for i in _sculpt.randi_range(3, 5):
+				var tip := _radial(i * 2.4, _sculpt.randf_range(0.11, 0.23), 0.19 + 0.065 * i)
 				_stick(Vector3.ZERO, tip, .045, .02, Color("6a4533"))
-				_crown(tip, .14, .12, Color("814232"), Color("cf8343"))
+				_crown(tip, _sculpt.randf_range(0.13, 0.18), 0.16, Color("813c38"), copper)
 		"life":
 			_stick(Vector3.ZERO, Vector3.UP * .34, .05, .03, Color("7cce73"))
 			for i in 2: _leaf(Vector3.UP * .25, PI * i + .5, .33, .29, .14, Color("b3fa79"))

@@ -11,15 +11,18 @@ static func mat(color: Color, emission: float = 0.0, unshaded: bool = false) -> 
 	if _mats.has(key): return _mats[key]
 	var m := StandardMaterial3D.new()
 	m.albedo_color = color
-	m.roughness = 0.95
-	m.metallic_specular = 0.2
+	# Give brass/gold/copper fittings crisp metallic specular glints (BV1Yb421e7UY 01:18).
+	var is_metal := color.r > color.b * 1.30 and color.g > color.r * 0.58 and color.r > 0.55 and emission <= 0.0
+	m.metallic = 0.78 if is_metal else 0.08
+	m.roughness = 0.26 if is_metal else 0.78
+	m.metallic_specular = 0.85 if is_metal else 0.36
 	if color.a < 0.999:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	if emission > 0.0:
 		m.emission_enabled = true
 		m.emission = color
-		m.emission_energy_multiplier = emission
+		m.emission_energy_multiplier = emission * 1.35
 	if unshaded:
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_mats[key] = m

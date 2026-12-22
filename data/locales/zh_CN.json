@@ -169,5 +169,9 @@
   "Static water (river tides disabled for testing)": "静态水域（测试期关闭涨退水）",
   "Static riverbed (river tides disabled for testing)": "静态河床障碍（测试期关闭涨退水）",
   "Turns adjacent unstabilized land into Grass after each tide": "潮汐后润湿四邻非稳固土地为草地",
-  "Base: %s · Tide: %s": "基础：%s · 潮汐：%s"
+  "Base: %s · Tide: %s": "基础：%s · 潮汐：%s",
+  "Pixel scale": "3渲2 像素尺度",
+  "2× Fine HD-2D": "2× 精细 HD-2D",
+  "3× Standard Pixel": "3× 标准像素",
+  "4× Retro Chunky": "4× 复古粗像素"
 }

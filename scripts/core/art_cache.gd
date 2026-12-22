@@ -11,6 +11,16 @@ func machine(id: String) -> Texture2D:
 func machine_sheet(id: String) -> Texture2D:
 	return _baked(id, false)
 
+func machine_layer(id: String, layer_name: String, portrait: bool) -> Texture2D:
+	if not Data.machines.has(id) or not id.is_valid_identifier(): return null
+	var suffix := ("_portrait_%s.png" if portrait else "_%s.png") % layer_name
+	var path := MACHINE_PATH + id + suffix
+	if _cache.has(path): return _cache[path]
+	if ResourceLoader.exists(path):
+		_cache[path] = load(path)
+		return _cache[path]
+	return null
+
 func _baked(id: String, portrait: bool) -> Texture2D:
 	if not Data.machines.has(id): return _missing_machine(portrait)
 	var path := MACHINE_PATH + id + ("_portrait.png" if portrait else ".png")

@@ -3,8 +3,8 @@ render_mode unshaded, blend_add, depth_draw_never, shadows_disabled, fog_disable
 #include "res://assets/shaders/water_reflection.gdshaderinc"
 
 uniform int family = 0;
-uniform vec4 reflected_sky : source_color = vec4(0.64, 0.88, 0.87, 1.0);
-uniform sampler2D paint : filter_nearest_mipmap_anisotropic, repeat_disable;
+uniform int district = 0;
+uniform sampler2D paint : filter_nearest_mipmap, repeat_disable;
 uniform vec2 atlas_corner;
 uniform vec2 atlas_span;
 varying vec2 ground;
@@ -13,35 +13,43 @@ void vertex() {
 	ground = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 }
 
+// The dry parcel lip catches the key on two sides. Restrict the bright
+// accent to broken corners so it reads at a distance without drawing a grid.
+float parcel_lip(vec2 uv, vec2 p) {
+	vec2 edge = vec2(uv.x, 1.0 - uv.y);
+	float nearest = min(edge.x, edge.y);
+	float along = max(edge.x, edge.y);
+	float corner = 1.0 - smoothstep(0.08, 0.30, min(along, 1.0 - along));
+	float wear = 0.70 + 0.30 * sin(p.x * 4.5 - p.y * 2.8);
+	return (1.0 - smoothstep(0.016, 0.049, nearest)) * (0.11 + 0.89 * corner) * wear;
+}
+
 void fragment() {
-	// Hold the shape of each painted cluster while its brightness eases through the crest.
-	vec2 p = floor(ground * 32.0) / 32.0;
-	float strength;
-	vec3 pigment = reflected_sky.rgb;
+	float qt = floor(TIME * 10.0) * 0.1;
+	vec2 p = floor(ground * 14.0) / 14.0;
+	vec2 atlas_uv = atlas_corner + UV * atlas_span;
+	vec3 glow = vec3(0.0);
 	if (family < 2 || family == 4) {
-		float streak = water_glint(ground, TIME);
-		float wide = .5 + .5 * sin(p.x * 1.12 + p.y * .5 + TIME * .21);
-		strength = streak * (.09 + .18 * wide);
-		if (family == 4) {
-			float depth = texture(paint, atlas_corner + UV * atlas_span).a;
-			strength *= .52 * smoothstep(.24, .85, depth);
+		float wet = 1.0;
+		if (family != 0) {
+			float depth = texture(paint, atlas_uv).a;
+			wet = smoothstep(0.22, 0.82, depth) * (family == 4 ? 0.48 : 1.0);
 		}
-		if (family == 1) {
-			float wet = texture(paint, atlas_corner + UV * atlas_span).a;
-			strength *= smoothstep(.24,.85,wet);
-		}
-	} else if (family == 2) {
-		vec3 rock = texture(paint, atlas_corner + UV * atlas_span).rgb;
-		float vein = smoothstep(.07, .2, rock.r - rock.b);
-		float ember = .56 + .44 * sin(TIME * .83 + p.x * 3.7 - p.y * 1.8);
-		strength = vein * ember * .32;
-		pigment = vec3(1.0, .34, .15);
+		glow = wet * water_light(ground, INV_VIEW_MATRIX[0].xz, TIME, district);
 	} else {
-		vec3 moss = texture(paint, atlas_corner + UV * atlas_span).rgb;
-		float blade = smoothstep(.50, .76, moss.g);
-		float gust = sin(p.x * 2.7 + p.y * 1.6 - TIME * 1.03 + sin(p.y + TIME * .21));
-		strength = blade * smoothstep(.68, 1.0, gust) * .115;
+		vec3 lip = district == 3 ? vec3(0.56, 0.82, 1.0) : vec3(1.0, 0.78, 0.46);
+		glow = lip * parcel_lip(UV, p) * 0.22;
+		if (family == 2) {
+			vec3 rock = texture(paint, atlas_uv).rgb;
+			float vein = smoothstep(0.05, 0.18, rock.r - rock.b);
+			float ember = 0.58 + 0.42 * sin(qt * 1.1 + p.x * 3.7 - p.y * 1.8);
+			glow += vec3(1.0, 0.42, 0.14) * vein * ember * 0.56;
+		} else if (family == 3) {
+			float blade = smoothstep(0.42, 0.70, texture(paint, atlas_uv).g);
+			float gust = sin(p.x * 2.7 + p.y * 1.6 - qt * 1.03 + sin(p.y + qt * 0.21));
+			glow += vec3(0.52, 0.92, 0.75) * blade * smoothstep(0.64, 1.0, gust) * 0.14;
+		}
 	}
-	ALBEDO = pigment;
-	ALPHA = strength;
+	ALBEDO = glow;
+	ALPHA = 1.0;
 }

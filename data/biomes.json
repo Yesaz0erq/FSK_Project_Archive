@@ -11,56 +11,56 @@
       "name": "Forest",
       "subtitle": "Mossgrove Hollow",
       "palette": {
-        "sky_top": "#10152c",
-        "horizon": "#6b5679",
-        "ground": "#233541",
-        "cliff": "#253142",
-        "fog": "#243d55",
-        "sun": "#a5b6d9",
-        "ambient": "#879ab7",
-        "accent": "#a5c78b"
+        "sky_top": "#070c18",
+        "horizon": "#3d334c",
+        "ground": "#141f27",
+        "cliff": "#18212e",
+        "fog": "#142434",
+        "sun": "#ffd998",
+        "ambient": "#516e8a",
+        "accent": "#7be2bc"
       }
     },
     "desert": {
       "name": "Desert",
       "subtitle": "Saltglass Reach",
       "palette": {
-        "sky_top": "#211a35",
-        "horizon": "#ad778c",
-        "ground": "#66596b",
-        "cliff": "#463e55",
-        "fog": "#595170",
-        "sun": "#e9b8a7",
-        "ambient": "#b2a2b9",
-        "accent": "#e7b785"
+        "sky_top": "#120d1f",
+        "horizon": "#6e4656",
+        "ground": "#3a303f",
+        "cliff": "#2b2536",
+        "fog": "#31263c",
+        "sun": "#ffc884",
+        "ambient": "#7a6988",
+        "accent": "#ebb87a"
       }
     },
     "volcano": {
       "name": "Volcano",
       "subtitle": "Cinder Throat",
       "palette": {
-        "sky_top": "#181327",
-        "horizon": "#643853",
-        "ground": "#282334",
-        "cliff": "#20202c",
-        "fog": "#473346",
-        "sun": "#d9a0b2",
-        "ambient": "#93899f",
-        "accent": "#f7a36f"
+        "sky_top": "#0d0916",
+        "horizon": "#4d2438",
+        "ground": "#1a1422",
+        "cliff": "#16141f",
+        "fog": "#2a1929",
+        "sun": "#ff9e6e",
+        "ambient": "#675c7a",
+        "accent": "#ff8d5c"
       }
     },
     "snow": {
       "name": "Snowy Mountain",
       "subtitle": "Whitehorn Pass",
       "palette": {
-        "sky_top": "#111b32",
-        "horizon": "#8d82b2",
-        "ground": "#6d859b",
-        "cliff": "#3c4e70",
-        "fog": "#4b6386",
-        "sun": "#bec7ed",
-        "ambient": "#a5bad4",
-        "accent": "#b4e2ee"
+        "sky_top": "#081020",
+        "horizon": "#525882",
+        "ground": "#3e5268",
+        "cliff": "#24324c",
+        "fog": "#223350",
+        "sun": "#dce9ff",
+        "ambient": "#6c8ab0",
+        "accent": "#94e4f7"
       }
     }
   }
