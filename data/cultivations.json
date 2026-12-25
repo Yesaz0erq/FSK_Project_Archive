@@ -1,5 +1,5 @@
 {
-  "_doc": "自然培育生长物配置表（6 种 MVP 品种，上限 Lv.3）。首次潮汐定型按 priority 降序判定：八邻双效(3) -> 四邻供能(2) -> 单格保底(1)。",
+  "_doc": "星刻结束按优先级分化。点数与供能按 Lv.1 至 Lv.3 排列，未配置的色槽为零。",
   "max_level": 3,
   "seedlings": {
     "life": {
@@ -9,7 +9,7 @@
       "cost_item": "life",
       "cost_amount": 1,
       "color": "#8EE08A",
-      "description": "A freshly sown Life sprout (Lv.0). Differentiates into a specific plant species after the next tide based on its host plot and neighbors."
+      "description": "Differentiates at the end of this cycle."
     },
     "ember": {
       "name": "Undifferentiated Ember Germ",
@@ -18,7 +18,7 @@
       "cost_item": "ember",
       "cost_amount": 1,
       "color": "#F08A54",
-      "description": "A freshly sown Ember crystal germ (Lv.0). Differentiates into a specific ore species after the next tide based on its host plot and neighbors."
+      "description": "Differentiates at the end of this cycle."
     }
   },
   "cultivations": {
@@ -32,8 +32,7 @@
       "max_level": 3,
       "color": "#94DC7E",
       "point_yield": [1, 2, 4],
-      "power_pct": [0.0, 0.0, 0.0],
-      "description": "Fallback Life plant that yields Life points to adjacent Collectors after each tide.",
+      "description": "Yields points to adjacent Collectors each cycle.",
       "conditions": {
         "1": {
           "always": true
@@ -50,7 +49,8 @@
         "1": "Any cultivable plot",
         "2": "Host plot is Grass or Burnt Land",
         "3": "Host plot is stabilized Grass"
-      }
+      },
+      "life_pips": [0, 0, 0]
     },
     "life_power_fern": {
       "name": "Dew-Distill Fern",
@@ -62,35 +62,41 @@
       "max_level": 3,
       "color": "#64D9B4",
       "point_yield": [0, 0, 0],
-      "power_pct": [15.0, 20.0, 25.0],
       "description": "Life power-source plant that supplies Life concentration to adjacent Extractors.",
       "conditions": {
         "1": {
-          "any_of": [
-            { "min_lands": { "lands": ["sheet_river", "sheet_river_low", "sheet_oasis"], "count": 1 } },
-            { "min_attachment": { "name": "矮草丛", "count": 1 } }
-          ]
+          "min_lands": {
+            "lands": ["sheet_oasis", "sheet_river", "sheet_river_low", "vein_shallow", "vein_rich", "vein_spring", "vein_ember_mix"],
+            "count": 1
+          }
         },
         "2": {
-          "min_lands": { "lands": ["sheet_grass", "sheet_river", "sheet_river_low", "sheet_oasis"], "count": 2 }
+          "min_lands": {
+            "lands": ["sheet_grass", "sheet_oasis", "sheet_river", "sheet_river_low", "vein_shallow", "vein_rich", "vein_spring", "vein_ember_mix"],
+            "count": 2
+          }
         },
         "3": {
           "all_of": [
-            { "min_lands": { "lands": ["sheet_grass", "sheet_river", "sheet_river_low", "sheet_oasis"], "count": 3 } },
             {
-              "any_of": [
-                { "min_lands": { "lands": ["sheet_river", "sheet_river_low", "sheet_oasis"], "count": 1 } },
-                { "min_attachment": { "name": "矮草丛", "count": 1 } }
-              ]
+              "self_lands": ["sheet_grass"],
+              "require_stabilized": true
+            },
+            {
+              "min_differentiated_line": {
+                "line": "life",
+                "count": 1
+              }
             }
           ]
         }
       },
       "condition_text": {
-        "1": "Adjacent 4: ≥1 Water or ≥1 Grass Tuft",
-        "2": "Adjacent 4: ≥2 Grass or Water plots",
-        "3": "Adjacent 4: ≥3 Grass/Water and ≥1 Water or Grass Tuft"
-      }
+        "1": "Adjacent water or vein",
+        "2": "2 adjacent grass, water or vein plots",
+        "3": "Stable Grass + 1 adjacent Life plant"
+      },
+      "life_pips": [2, 4, 6]
     },
     "life_crown_tree": {
       "name": "Veinlight Crownwood",
@@ -102,35 +108,51 @@
       "max_level": 3,
       "color": "#B5E874",
       "point_yield": [1, 2, 3],
-      "power_pct": [15.0, 20.0, 25.0],
       "description": "High-tier dual Life plant that supplies both Life power concentration and Life points.",
       "conditions": {
         "1": {
           "all_of": [
-            { "min_lands": { "lands": ["sheet_grass"], "count": 4 } },
             {
-              "any_of": [
-                { "min_lands": { "lands": ["sheet_river", "sheet_river_low", "sheet_oasis"], "count": 1 } },
-                { "min_attachment": { "name": "矮草丛", "count": 1 } }
-              ]
+              "min_lands": {
+                "lands": ["sheet_grass"],
+                "count": 3
+              }
+            },
+            {
+              "min_differentiated_line": {
+                "line": "life",
+                "count": 1
+              }
             }
           ]
         },
         "2": {
-          "min_lands": { "lands": ["sheet_grass", "sheet_oasis"], "count": 5 }
+          "min_lands": {
+            "lands": ["sheet_grass", "sheet_oasis", "sheet_river", "sheet_river_low"],
+            "count": 4
+          }
         },
         "3": {
           "all_of": [
-            { "min_lands": { "lands": ["sheet_grass", "sheet_oasis"], "count": 6 } },
-            { "min_differentiated_line": { "line": "life", "count": 1 } }
+            {
+              "self_lands": ["sheet_grass"],
+              "require_stabilized": true
+            },
+            {
+              "min_differentiated_line": {
+                "line": "life",
+                "count": 2
+              }
+            }
           ]
         }
       },
       "condition_text": {
-        "1": "Surrounding 8: ≥4 Grass and ≥1 Water or Grass Tuft",
-        "2": "Surrounding 8: ≥5 Grass or Oasis plots",
-        "3": "Surrounding 8: ≥6 Grass/Oasis and ≥1 other differentiated Life plant"
-      }
+        "1": "8 neighbors · 3 Grass + 1 Life plant",
+        "2": "8 neighbors · 4 Grass or water",
+        "3": "Stable Grass + 2 nearby Life plants"
+      },
+      "life_pips": [3, 5, 7]
     },
     "ember_yield_gravel": {
       "name": "Scorch Gravel",
@@ -142,8 +164,7 @@
       "max_level": 3,
       "color": "#E88A52",
       "point_yield": [1, 2, 4],
-      "power_pct": [0.0, 0.0, 0.0],
-      "description": "Fallback Ember ore that yields Ember points to adjacent Collectors after each tide.",
+      "description": "Yields points to adjacent Collectors each cycle.",
       "conditions": {
         "1": {
           "always": true
@@ -153,8 +174,13 @@
         },
         "3": {
           "any_of": [
-            { "self_lands": ["sheet_burnt"] },
-            { "self_lands": ["sheet_sand"], "require_stabilized": true }
+            {
+              "self_lands": ["sheet_burnt"]
+            },
+            {
+              "self_lands": ["sheet_sand"],
+              "require_stabilized": true
+            }
           ]
         }
       },
@@ -162,7 +188,8 @@
         "1": "Any cultivable plot",
         "2": "Host plot is Sand or Burnt Land",
         "3": "Host plot is Burnt Land or stabilized Sand"
-      }
+      },
+      "ember_pips": [0, 0, 0]
     },
     "ember_power_crystal": {
       "name": "Crimson Iron Cluster",
@@ -174,35 +201,43 @@
       "max_level": 3,
       "color": "#F06D4F",
       "point_yield": [0, 0, 0],
-      "power_pct": [15.0, 20.0, 25.0],
       "description": "Ember power-source ore that supplies Ember concentration to adjacent Extractors.",
       "conditions": {
         "1": {
-          "any_of": [
-            { "min_attachment": { "name": "矮灌木", "count": 1 } },
-            { "min_lands": { "lands": ["sheet_sand", "sheet_burnt", "sheet_riverbed"], "count": 2 } }
-          ]
+          "min_lands": {
+            "lands": ["sheet_sand", "sheet_burnt", "sheet_riverbed"],
+            "count": 2
+          }
         },
         "2": {
-          "min_lands": { "lands": ["sheet_sand", "sheet_burnt", "sheet_riverbed"], "count": 2 }
+          "min_lands": {
+            "lands": ["sheet_sand", "sheet_burnt", "sheet_riverbed"],
+            "count": 3
+          }
         },
         "3": {
           "all_of": [
-            { "min_lands": { "lands": ["sheet_sand", "sheet_burnt", "sheet_riverbed"], "count": 3 } },
             {
-              "any_of": [
-                { "min_lands": { "lands": ["sheet_burnt", "sheet_riverbed"], "count": 1 } },
-                { "min_attachment": { "name": "矮灌木", "count": 1 } }
-              ]
+              "min_lands": {
+                "lands": ["sheet_sand", "sheet_burnt", "sheet_riverbed"],
+                "count": 3
+              }
+            },
+            {
+              "min_differentiated_line": {
+                "line": "ember",
+                "count": 1
+              }
             }
           ]
         }
       },
       "condition_text": {
-        "1": "Adjacent 4: ≥1 Low Shrub or ≥2 Sand/Burnt/Riverbed",
-        "2": "Adjacent 4: ≥2 Sand, Burnt Land, or Riverbed plots",
-        "3": "Adjacent 4: ≥3 Sand/Burnt/Riverbed and ≥1 Burnt/Riverbed or Low Shrub"
-      }
+        "1": "2 adjacent dry plots",
+        "2": "3 adjacent dry plots",
+        "3": "3 adjacent dry plots + 1 Ember ore"
+      },
+      "ember_pips": [2, 4, 6]
     },
     "ember_core_vein": {
       "name": "Molten Core Vein",
@@ -214,35 +249,53 @@
       "max_level": 3,
       "color": "#FFAE58",
       "point_yield": [1, 2, 3],
-      "power_pct": [15.0, 20.0, 25.0],
       "description": "High-tier dual Ember ore that supplies both Ember power concentration and Ember points.",
       "conditions": {
         "1": {
           "all_of": [
-            { "min_lands": { "lands": ["sheet_sand", "sheet_burnt", "sheet_riverbed"], "count": 4 } },
             {
-              "any_of": [
-                { "min_attachment": { "name": "矮灌木", "count": 1 } },
-                { "min_lands": { "lands": ["sheet_burnt", "sheet_riverbed"], "count": 1 } }
-              ]
+              "min_lands": {
+                "lands": ["sheet_sand", "sheet_burnt", "sheet_riverbed"],
+                "count": 4
+              }
+            },
+            {
+              "min_lands": {
+                "lands": ["sheet_burnt", "sheet_riverbed"],
+                "count": 1
+              }
             }
           ]
         },
         "2": {
-          "min_lands": { "lands": ["sheet_sand", "sheet_burnt", "sheet_riverbed"], "count": 5 }
+          "min_lands": {
+            "lands": ["sheet_sand", "sheet_burnt", "sheet_riverbed"],
+            "count": 5
+          }
         },
         "3": {
           "all_of": [
-            { "min_lands": { "lands": ["sheet_sand", "sheet_burnt", "sheet_riverbed"], "count": 6 } },
-            { "min_differentiated_line": { "line": "ember", "count": 1 } }
+            {
+              "min_lands": {
+                "lands": ["sheet_sand", "sheet_burnt", "sheet_riverbed"],
+                "count": 6
+              }
+            },
+            {
+              "min_differentiated_line": {
+                "line": "ember",
+                "count": 1
+              }
+            }
           ]
         }
       },
       "condition_text": {
-        "1": "Surrounding 8: ≥4 Sand/Burnt/Riverbed and ≥1 Low Shrub/Burnt/Riverbed",
-        "2": "Surrounding 8: ≥5 Sand, Burnt Land, or Riverbed plots",
-        "3": "Surrounding 8: ≥6 Sand/Burnt/Riverbed and ≥1 other differentiated Ember ore"
-      }
+        "1": "4 dry neighbors including Burnt Land or Riverbed",
+        "2": "5 dry neighbors",
+        "3": "6 dry neighbors + 1 Ember ore"
+      },
+      "ember_pips": [3, 5, 7]
     }
   }
 }

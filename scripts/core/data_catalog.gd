@@ -4,6 +4,7 @@ extends Node
 var element_ids: Array[String] = ["life", "ember", "silence", "eternity"]
 
 var elements: Dictionary = {}
+var attachments: Dictionary = {}
 var land_types: Dictionary = {}
 var biomes: Dictionary = {}
 var biome_order: Array[String] = []
@@ -21,6 +22,7 @@ func _ready() -> void:
 
 func reload() -> void:
 	elements = _read("res://data/elements.json").get("elements", {})
+	attachments = _read("res://data/attachments.json").attachments
 	land_types = _read("res://data/land_types.json").get("land_types", {})
 	var b: Dictionary = _read("res://data/biomes.json")
 	biomes = b.get("biomes", {})
@@ -101,7 +103,7 @@ func _translate_fields(value: Variant) -> void:
 	if value is Dictionary:
 		for key: Variant in value:
 			var k := str(key)
-			# Rule names such as min_attachment.name are stable model and catalyst IDs.
+			# Condition keys reference stable IDs.
 			if k == "conditions": continue
 			if k in ["name", "description", "subtitle", "instructions", "base", "tide", "tide_description", "attachment_name"] and value[key] is String:
 				value[key] = tr(str(value[key]))

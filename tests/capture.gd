@@ -2,13 +2,9 @@ extends Node
 ## Captures the title, starter machines, terrain overlays, codex and weather (display required).
 
 const FloraFixture := preload("res://tests/flora_scene_fixture.gd")
-var output_directory := OS.get_cache_dir().path_join("project-archive-captures")
+var output_directory := ProjectSettings.globalize_path("res://.godot/captures")
 
 func _ready() -> void:
-	if DisplayServer.get_name() == "headless":
-		push_error("Capture needs a rendering display")
-		get_tree().quit(1)
-		return
 	Settings.autosave_seconds = 0
 	var only := ""
 	for arg in OS.get_cmdline_user_args():
@@ -41,9 +37,10 @@ func _ready() -> void:
 		await get_tree().create_timer(1.5).timeout
 		await _capture_frame("game_" + biome)
 		game.view.select_cell(Vector2i(-1, -1))
-		game.hud.set_view_mode("power" if biome == "volcano" else "cultivation")
+		game.hud.set_view_mode("power" if biome == "volcano" else "terrain")
 		game.view._set_hover(cell)
 		await get_tree().create_timer(0.35).timeout
+		assert(game.view.overlay == ("power" if biome == "volcano" else "terrain"))
 		await _capture_frame("view_" + biome)
 		game.hud.set_view_mode("none")
 	if only in ["", "extra"]:
@@ -53,10 +50,19 @@ func _ready() -> void:
 		await get_tree().create_timer(0.4).timeout
 		await _capture_frame("machine_codex")
 		game.pause_menu.close()
-	print("CAPTURE DONE: ", output_directory)
+	print("CAPTURE · headless scene checks OK" if DisplayServer.get_name() == "headless" else "CAPTURE DONE: " + output_directory)
 	get_tree().quit()
 
 func _capture_frame(label: String) -> void:
+	var scene := get_child(get_child_count() - 1)
+	assert(scene.is_inside_tree() and get_viewport().get_camera_3d() != null)
+	if label.begins_with("game_"):
+		assert(scene.view._tiles.size() == 121 and scene.view._machine_nodes.size() == 3)
+		assert(Land.in_grid(scene.view.selected_cell))
+	if label == "machine_codex": assert(scene.pause_menu.active)
+	if DisplayServer.get_name() == "headless":
+		print("Scene ready (headless) ", label)
+		return
 	await RenderingServer.frame_post_draw
 	var image := get_viewport().get_texture().get_image()
 	var result := image.save_png(output_directory.path_join("screenshot_%s.png" % label))

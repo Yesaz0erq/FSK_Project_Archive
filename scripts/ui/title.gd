@@ -64,7 +64,7 @@ func _ready() -> void:
 		english.add_theme_font_override("font", display_font)
 		names.add_child(english)
 	v.add_child(HSeparator.new())
-	var sub := UITheme.label(tr("Cultivate plants and minerals.\nBuild machines and harvest with the tides."), 16, UITheme.MUTED)
+	var sub := UITheme.label("在绿洲边播种，循着浅脉取能。\n每六个星刻，潮汐改写荒漠。" if Settings.language == "zh_CN" else "Plant by an oasis and tap shallow veins.\nEvery six cycles the tide reshapes the desert.", 16, UITheme.MUTED)
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(sub)
 	var actions := VBoxContainer.new()

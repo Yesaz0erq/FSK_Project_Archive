@@ -6,11 +6,11 @@ var fullscreen: bool = false
 var vsync: bool = true
 var camera_speed: float = 1.0
 var autosave_seconds: float = 120.0
-var tide_seconds: float = 30.0
 const ArchiveMark := preload("res://scripts/ui/archive_mark.gd")
 var dialog: Window
 var _glossary: AcceptDialog
 var _elapsed: float = 0.0
+var pause_menu_open: bool = false
 
 func _ready() -> void:
 	var cfg := ConfigFile.new()
@@ -20,7 +20,6 @@ func _ready() -> void:
 		vsync = bool(cfg.get_value("game", "vsync", true))
 		camera_speed = clampf(float(cfg.get_value("game", "camera_speed", 1.0)), 0.25, 3.0)
 		autosave_seconds = clampf(float(cfg.get_value("game", "autosave_seconds", 120.0)), 0, 3600)
-		tide_seconds = clampf(float(cfg.get_value("game", "tide_seconds", 30.0)), 0, 3600)
 	var translation := Translation.new()
 	translation.locale = "zh_CN"
 	var messages: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/locales/zh_CN.json"))
@@ -41,7 +40,7 @@ func apply_display() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync else DisplayServer.VSYNC_DISABLED)
 
 func _process(delta: float) -> void:
-	if not Sim.running or Sim.tutorial_session or is_open(): return
+	if not Sim.running or Sim.tutorial_session or is_open() or pause_menu_open: return
 	_elapsed += delta
 	if autosave_seconds > 0 and _elapsed >= autosave_seconds:
 		_elapsed = 0
@@ -144,7 +143,6 @@ func open() -> void:
 	display.add_child(HSeparator.new())
 	var speed := _number(display, "Camera speed", camera_speed, 0.25, 3, 0.25)
 	var autosave := _number(timing, "Autosave seconds (0 = off)", autosave_seconds, 0, 3600, 10)
-	var tide := _number(timing, "Tide interval (0 = manual)", tide_seconds, 0, 3600, 10)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_END
 	row.add_theme_constant_override("separation", 9)
@@ -168,9 +166,8 @@ func open() -> void:
 		vsync = sync.button_pressed
 		camera_speed = speed.value
 		autosave_seconds = autosave.value
-		tide_seconds = tide.value
 		var cfg := ConfigFile.new()
-		for key in ["language", "fullscreen", "vsync", "camera_speed", "autosave_seconds", "tide_seconds"]:
+		for key in ["language", "fullscreen", "vsync", "camera_speed", "autosave_seconds"]:
 			cfg.set_value("game", key, get(key))
 		cfg.save(PATH)
 		apply_display()

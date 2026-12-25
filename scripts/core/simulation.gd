@@ -1,22 +1,22 @@
 extends Node
-## Global simulation: natural cultivation (plants/ores), machine frames (Eternity/Silence injection),
-## four-neighbor tidal machines, energy canister purity records, and save/load.
+## World time is sliced at frame deadlines and at the shared cycle boundary.
 
+signal saving
+signal cycle_finished(number: int)
+signal pod_fired(origin: Vector2i, ends: Array, boost: bool)
 signal cultivations_changed(biome: String)
 signal frames_changed(biome: String)
 signal inventory_changed
 signal stats_changed
 signal machines_changed(biome: String)
-signal machine_cycled(uid: int)
+signal machines_worked(uids: Array)
 signal toast(text: String, color: Color)
 
 const SAVE_PATH: String = "user://neo_currency_save.json"
-const SAVE_VERSION: int = 5
+const SAVE_VERSION: int = 6
+const CYCLE_SECONDS := 20.0
 const TUTORIAL_SEED := 2026
 const TIME_EPSILON := 0.000000001
-
-## Test-phase switch: stabilize the host plot when planting a cultivation so sand<->grass flips don't interrupt testing.
-const AUTO_STABILIZE_CULTIVATION_HOST: bool = true
 
 const FRAME_WINDOW_SECONDS: float = 5.0
 const FRAME_FORM_SECONDS: float = 5.0
@@ -31,7 +31,7 @@ const DEFAULT_STARTING_INVENTORY := {
 
 var running: bool = false
 var tutorial_session := false
-var active_biome: String = "forest"
+var active_biome: String = "desert"
 var paused: bool = false
 var time_scale: float = 1.0
 var game_time: float = 0.0
@@ -46,11 +46,10 @@ var machine_frames: Dictionary = {}  # parcel_key -> Dictionary
 var machines: Dictionary = {}        # uid -> Dictionary
 var canister_records: Array = []     # Array[Dictionary]
 var next_uid: int = 1
-var _rate_time: float = 0.0
-
-func _ready() -> void:
-	Land.tide_finished.connect(_on_tide_finished)
-	Land.riverbed_flooded.connect(_on_riverbed_flooded)
+var cycle := 1
+var cycle_elapsed := 0.0
+var global_boost := false
+var camera_state: Dictionary = {}
 
 # ================================================================ lifecycle
 func configure_loadout(loadout: Dictionary) -> void:
@@ -64,7 +63,7 @@ func start_tutorial() -> void:
 
 func new_game(seed_in: int, tutorial: bool = false, loadout: Dictionary = {}) -> void:
 	tutorial_session = tutorial
-	active_biome = "forest"
+	active_biome = "desert"
 	seed_value = seed_in
 	cultivations.clear()
 	machine_frames.clear()
@@ -83,7 +82,10 @@ func new_game(seed_in: int, tutorial: bool = false, loadout: Dictionary = {}) ->
 				inventory.erase(id)
 	next_uid = 1
 	game_time = 0.0
-	_rate_time = 0.0
+	cycle = 1
+	cycle_elapsed = 0.0
+	global_boost = false
+	camera_state = {}
 	paused = false
 	time_scale = 1.0
 	running = true
@@ -115,7 +117,8 @@ func give_items(items_in: Dictionary) -> void:
 	inventory_changed.emit()
 
 func machine_at(biome: String, cell: Vector2i) -> Dictionary:
-	for m: Dictionary in machines.values():
+	for uid: int in machines:
+		var m: Dictionary = machines[uid]
 		if m.biome == biome and m.cell == cell: return m
 	return {}
 
@@ -137,14 +140,21 @@ func is_cell_occupied(biome: String, cell: Vector2i) -> bool:
 func latest_canister() -> Dictionary:
 	return {} if canister_records.is_empty() else canister_records[canister_records.size() - 1]
 
-# ================================================================ natural cultivation
-func can_plant_cultivation(line: String, biome: String, cell: Vector2i) -> String:
-	if not Data.seedlings.has(line): return tr("Invalid machine site")
+func _plot_block_reason(biome: String, cell: Vector2i) -> String:
 	if not Data.biomes.has(biome) or not Land.in_grid(cell): return tr("Choose a plot")
 	if not machine_at(biome, cell).is_empty(): return tr("This plot already has a machine")
 	if not frame_at(biome, cell).is_empty(): return tr("This plot already has a machine frame")
 	if not cultivation_at(biome, cell).is_empty(): return tr("This plot already has a cultivation")
 	if Land.has_attachment(biome, cell): return tr("Clear wild attachment first")
+	return ""
+
+# ================================================================ natural cultivation
+func can_plant_cultivation(line: String, biome: String, cell: Vector2i) -> String:
+	if biome == "desert" and (line != "life" or not Land.is_cultivable_land(biome, cell)):
+		return tr("Desert needs Life on Grass")
+	if not Data.seedlings.has(line): return tr("Invalid machine site")
+	var blocked := _plot_block_reason(biome, cell)
+	if blocked != "": return blocked
 	if not Land.is_cultivable_land(biome, cell): return tr("Cannot cultivate on water or obstacle plots")
 	var cost_item := str(Data.seedlings[line].get("cost_item", line))
 	var cost_amount := int(Data.seedlings[line].get("cost_amount", 1))
@@ -160,8 +170,6 @@ func plant_cultivation(line: String, biome: String, cell: Vector2i) -> String:
 	take_items({cost_item: cost_amount})
 	var key := Land.parcel_key(biome, cell)
 	Land.cleared[key] = true
-	if AUTO_STABILIZE_CULTIVATION_HOST:
-		Land.set_stabilized(biome, cell, true)
 	cultivations[key] = {
 		"biome": biome,
 		"cell": [cell.x, cell.y],
@@ -177,11 +185,22 @@ func plant_cultivation(line: String, biome: String, cell: Vector2i) -> String:
 func remove_cultivation(biome: String, cell: Vector2i) -> bool:
 	var key := Land.parcel_key(biome, cell)
 	if not cultivations.has(key): return false
-	cultivations.erase(key)
+	_erase_cultivation(key)
 	_refresh_machine_statuses()
 	cultivations_changed.emit(biome)
 	toast.emit(tr("Uprooted cultivation"), Color("d9c9a0"))
 	return true
+
+func _erase_cultivation(key: String) -> void:
+	var crop: Dictionary = cultivations[key]
+	var cell := Vector2i(crop.cell[0], crop.cell[1])
+	cultivations.erase(key)
+	# A broken pair cannot be replaced between settlements to preserve a streak.
+	for a: Dictionary in Land.attachments.values():
+		if a.biome != crop.biome or a.tamed or a.tame_progress == 0: continue
+		if cell in Land.influence(a) and not attachment_info(a).can_tame:
+			a.tame_progress = 0
+			Land.mark_dirty(a.biome, a.cell)
 
 func evaluate_condition(cond: Dictionary, biome: String, cell: Vector2i, area: String) -> bool:
 	if cond.is_empty(): return false
@@ -212,16 +231,6 @@ func evaluate_condition(cond: Dictionary, biome: String, cell: Vector2i, area: S
 		for n: Vector2i in neighbors:
 			var np := Land.get_parcel(biome, n)
 			if not np.is_empty() and lands.has(str(np.land)):
-				matched += 1
-		return matched >= need
-	if cond.has("min_attachment"):
-		var spec: Dictionary = cond.min_attachment
-		var att_name := str(spec.get("name", ""))
-		var need := int(spec.get("count", 1))
-		var matched := 0
-		for n: Vector2i in neighbors:
-			var np := Land.get_parcel(biome, n)
-			if not np.is_empty() and str(np.get("attachment", "")) == att_name:
 				matched += 1
 		return matched >= need
 	if cond.has("min_differentiated_line"):
@@ -257,74 +266,42 @@ func cultivation_next_condition_met(c: Dictionary) -> bool:
 	var cell := Vector2i(int(c.cell[0]), int(c.cell[1]))
 	return evaluate_condition(cond, str(c.biome), cell, str(def.get("area", "self")))
 
+func _plant_value(c: Dictionary, field: String) -> int:
+	var level := int(c.get("level", 0))
+	if level < 1: return 0
+	var table: Array = Data.cultivations.get(c.species, {}).get(field, [])
+	return int(table[level - 1]) if level <= table.size() else 0
+
 func cultivation_point_yield(c: Dictionary) -> int:
-	if c.is_empty(): return 0
-	var level := int(c.get("level", 0))
-	var species_id := str(c.get("species", ""))
-	if level < 1 or not Data.cultivations.has(species_id): return 0
-	var table: Array = Data.cultivations[species_id].get("point_yield", [])
-	if table.is_empty(): return 0
-	return int(table[clampi(level - 1, 0, table.size() - 1)])
+	return _plant_value(c, "point_yield")
 
-func cultivation_power_pct(c: Dictionary) -> float:
-	if c.is_empty(): return 0.0
-	var level := int(c.get("level", 0))
-	var species_id := str(c.get("species", ""))
-	if level < 1 or not Data.cultivations.has(species_id): return 0.0
-	var table: Array = Data.cultivations[species_id].get("power_pct", [])
-	if table.is_empty(): return 0.0
-	return float(table[clampi(level - 1, 0, table.size() - 1)])
-
-func _sorted_cultivation_keys() -> Array[String]:
-	var result: Array[String] = []
-	for b: String in Data.biome_order:
-		for y in range(Land.GRID):
-			for x in range(Land.GRID):
-				var key := Land.parcel_key(b, Vector2i(x, y))
-				if cultivations.has(key):
-					result.append(key)
-	return result
-
-func _resolve_cultivations_on_tide() -> void:
-	var ordered := _sorted_cultivation_keys()
-	var seedlings_to_differentiate: Array[String] = []
-	var adults_to_evaluate: Array[String] = []
-	for key: String in ordered:
+func _resolve_cultivations() -> Dictionary:
+	var seedlings := {}
+	var adults: Array[Dictionary] = []
+	var changed := {}
+	# All seedlings see the same adult population, independent of planting or save order.
+	for key: String in cultivations:
 		var c: Dictionary = cultivations[key]
-		if int(c.get("level", 0)) <= 0 or str(c.get("species", "")) == "":
-			seedlings_to_differentiate.append(key)
-		else:
-			adults_to_evaluate.append(key)
-	var touched: Dictionary = {}
-	# Pass 3a: Lv.0 undifferentiated seedlings/germs differentiate to Lv.1.
-	for key: String in seedlings_to_differentiate:
+		if c.level == 0:
+			seedlings[key] = predict_differentiation(c.line, c.biome, Vector2i(c.cell[0], c.cell[1]))
+		elif c.status != "maxed":
+			adults.append(c)
+	for key: String in seedlings:
 		var c: Dictionary = cultivations[key]
-		var cell := Vector2i(int(c.cell[0]), int(c.cell[1]))
-		var species_id := predict_differentiation(str(c.line), str(c.biome), cell)
-		if species_id == "": continue
-		c.species = species_id
+		c.species = seedlings[key]
 		c.level = 1
 		c.status = "growing"
-		touched[str(c.biome)] = true
-	# Pass 3b: Existing Lv.1+ differentiated cultivations evaluate next-level condition.
-	for key: String in adults_to_evaluate:
-		var c: Dictionary = cultivations[key]
-		var species_id := str(c.get("species", ""))
-		if not Data.cultivations.has(species_id): continue
-		var def: Dictionary = Data.cultivations[species_id]
-		var max_lv := int(def.get("max_level", Data.cultivation_max_level))
-		var level := int(c.get("level", 1))
-		if level >= max_lv:
-			c.status = "maxed"
-			continue
+		changed[c.biome] = true
+	for c in adults:
 		if cultivation_next_condition_met(c):
-			c.level = level + 1
-			c.status = "maxed" if int(c.level) >= max_lv else "growing"
-		else:
+			c.level += 1
+			c.status = "maxed" if c.level >= Data.cultivations[c.species].max_level else "growing"
+		elif c.status != "stagnant":
 			c.status = "stagnant"
-		touched[str(c.biome)] = true
-	for b: String in touched:
-		cultivations_changed.emit(b)
+		else:
+			continue
+		changed[c.biome] = true
+	return changed
 
 # ================================================================ machine frames
 func frame_target_for(eternity_pts: int, silence_pts: int) -> String:
@@ -334,11 +311,8 @@ func frame_target_for(eternity_pts: int, silence_pts: int) -> String:
 	return ""
 
 func can_place_frame(biome: String, cell: Vector2i) -> String:
-	if not Data.biomes.has(biome) or not Land.in_grid(cell): return tr("Choose a plot")
-	if not machine_at(biome, cell).is_empty(): return tr("This plot already has a machine")
-	if not frame_at(biome, cell).is_empty(): return tr("This plot already has a machine frame")
-	if not cultivation_at(biome, cell).is_empty(): return tr("This plot already has a cultivation")
-	if Land.has_attachment(biome, cell): return tr("Clear wild attachment first")
+	var blocked := _plot_block_reason(biome, cell)
+	if blocked != "": return blocked
 	if not Land.is_machine_site_terrain(biome, cell, 1):
 		var p := Land.get_parcel(biome, cell)
 		if p.is_empty(): return tr("Invalid machine site")
@@ -412,7 +386,8 @@ func remove_machine_frame(biome: String, cell: Vector2i) -> bool:
 	return true
 
 func _tick_machine_frames(dt: float) -> void:
-	if dt < 0.0: return
+	var changed := {}
+	var formed := {}
 	for key: String in machine_frames.keys():
 		if not machine_frames.has(key): continue
 		var f: Dictionary = machine_frames[key]
@@ -428,7 +403,7 @@ func _tick_machine_frames(dt: float) -> void:
 				f.stage = "forming"
 				f.remaining = FRAME_FORM_SECONDS
 				f.target = frame_target_for(int(f.eternity), int(f.silence))
-				frames_changed.emit(str(f.biome))
+				changed[f.biome] = true
 				continue
 			# stage == "forming"
 			var cell := Vector2i(int(f.cell[0]), int(f.cell[1]))
@@ -440,16 +415,20 @@ func _tick_machine_frames(dt: float) -> void:
 				f.remaining = 0.0
 				if str(f.get("blocked", "")) != blocked:
 					f.blocked = blocked
-					frames_changed.emit(str(f.biome))
+					changed[f.biome] = true
 				break
 			machine_frames.erase(key)
 			var m := _make_machine(target, str(f.biome), cell, next_uid)
 			next_uid += 1
 			machines[m.uid] = m
-			_refresh_machine_statuses()
-			machines_changed.emit(str(f.biome))
-			frames_changed.emit(str(f.biome))
+			formed[f.biome] = true
+			changed[f.biome] = true
 			break
+	if not formed.is_empty():
+		Land.rebuild_effects(machines.values())
+		_refresh_machine_statuses()
+	for b: String in formed: machines_changed.emit(b)
+	for b: String in changed: frames_changed.emit(b)
 
 func frame_text(f: Dictionary) -> String:
 	var zh := Settings.language == "zh_CN"
@@ -487,44 +466,49 @@ func _make_machine(machine_id: String, biome: String, cell: Vector2i, uid: int) 
 		"biome": biome,
 		"cell": cell,
 		"enabled": true,
-		"status": tr("Waiting for tide"),
+		"status": tr("Waiting for cycle"),
+		"paralyzed_cycles": 0,
+		"efficiency_mult": 2 if global_boost else 1,
+		"was_paralyzed": false,
+		"last_efficiency": 1,
 		"cycles": 0,
 		"last_output": {},
 		"last_canister": {},
 	}
+
+func _sync_dismantle_crew(m: Dictionary) -> void:
+	if m.type != "collector": return
+	for a: Dictionary in Land.attachments.values():
+		if a.biome != m.biome or not a.dismantling or m.cell not in Land.influence(a): continue
+		if not attachment_info(a, true).ready: a.dismantling = false
 
 func remove_machine(uid: int) -> void:
 	if not machines.has(uid): return
 	var m: Dictionary = machines[uid]
 	var def: Dictionary = Data.machines[m.type]
 	machines.erase(uid)
+	_sync_dismantle_crew(m)
+	Land.rebuild_effects(machines.values())
 	give_items({"machine_frame": 1})
 	toast.emit(tr("Dismantled %s (+1 Machine Frame)") % def.name, Color("d9c9a0"))
 	stats_changed.emit()
 	machines_changed.emit(m.biome)
 
 func toggle_enabled(uid: int) -> void:
-	if machines.has(uid):
-		machines[uid].enabled = not machines[uid].enabled
-		_refresh_machine_statuses()
-		machines_changed.emit(machines[uid].biome)
-
-func _on_riverbed_flooded(biome: String, cell: Vector2i) -> void:
-	if not Land.ENABLE_RIVER_TIDE_FLOW: return
-	var m := machine_at(biome, cell)
-	if not m.is_empty():
-		machines.erase(m.uid)
-		machines_changed.emit(biome)
-	var key := Land.parcel_key(biome, cell)
-	if machine_frames.has(key):
-		machine_frames.erase(key)
-		frames_changed.emit(biome)
+	if not machines.has(uid): return
+	var m: Dictionary = machines[uid]
+	m.enabled = not m.enabled
+	if not m.enabled:
+		_sync_dismantle_crew(m)
+		Land.rebuild_effects(machines.values())
+	_refresh_machine_statuses()
+	machines_changed.emit(m.biome)
 
 func preview_propagator(biome: String, cell: Vector2i) -> Dictionary:
 	var neighbors := Land.machine_neighbors(cell, "adjacent")
 	var modifiable := 0
 	for n: Vector2i in neighbors:
-		if Land.is_modifiable_land(biome, n):
+		if Land.can_seed_plot(biome, n):
 			modifiable += 1
 	return {"modifiable": modifiable, "total_neighbors": neighbors.size()}
 
@@ -544,176 +528,325 @@ func preview_collector(biome: String, cell: Vector2i) -> Dictionary:
 			ember_gain += amount
 	return {"life": life_gain, "ember": ember_gain, "sources": sources}
 
+# Energy is measured in ten slots. A lock affects a vein, never a plant on top of soil.
+func _pips(life: int, ember: int) -> Dictionary:
+	var total := life + ember
+	if total > 10:
+		life = roundi(10.0 * life / total)
+		ember = 10 - life
+	return {"life_pips": life, "ember_pips": ember, "impurity_pips": maxi(0, 10 - life - ember)}
+
+func energy_at(biome: String, cell: Vector2i) -> Dictionary:
+	var p := Land.get_parcel(biome, cell)
+	var c := cultivation_at(biome, cell)
+	var energy: Dictionary
+	var available := true
+	if not c.is_empty():
+		energy = _pips(_plant_value(c, "life_pips"), _plant_value(c, "ember_pips"))
+	else:
+		energy = _pips(p.get("life_pips", 0), p.get("ember_pips", 0))
+		available = not p.is_empty() and not p.locked and not p.occupied and p.cooldown == 0
+		if p.get("land") == "vein_rich" and p.remaining <= 0: available = false
+	energy.valid = available and (energy.life_pips > 0 or energy.ember_pips > 0)
+	return energy
+
 func preview_extractor(biome: String, cell: Vector2i) -> Dictionary:
-	var neighbors := Land.machine_neighbors(cell, "adjacent")
-	var source_count := 0
-	var life_sources := 0
-	var ember_sources := 0
-	var raw_life := 0.0
-	var raw_ember := 0.0
-	for n: Vector2i in neighbors:
-		var c := cultivation_at(biome, n)
-		var pct := cultivation_power_pct(c)
-		if pct <= 0.0: continue
-		source_count += 1
-		if str(c.line) == "life":
-			life_sources += 1
-			raw_life += pct
-		elif str(c.line) == "ember":
-			ember_sources += 1
-			raw_ember += pct
-	var active := source_count >= 2
-	var penalty := 0.5 * minf(raw_life, raw_ember)
-	var life_pct := maxf(0.0, raw_life - penalty)
-	var ember_pct := maxf(0.0, raw_ember - penalty)
-	var impurity_pct := maxf(0.0, 100.0 - life_pct - ember_pct)
-	var canister_id := "mixed_canister"
-	if life_pct > ember_pct:
-		canister_id = "life_canister"
-	elif ember_pct > life_pct:
-		canister_id = "ember_canister"
-	return {
-		"source_count": source_count,
-		"life_sources": life_sources,
-		"ember_sources": ember_sources,
-		"raw_life": raw_life,
-		"raw_ember": raw_ember,
-		"penalty": penalty,
-		"life_pct": life_pct,
-		"ember_pct": ember_pct,
-		"impurity_pct": impurity_pct,
-		"active": active,
-		"canister_id": canister_id,
-		"canister_name": Data.item_name(canister_id),
-	}
+	var sources: Array[Vector2i] = []
+	var life := 0
+	var ember := 0
+	for n in Land.machine_neighbors(cell, "adjacent"):
+		var energy := energy_at(biome, n)
+		if not energy.valid: continue
+		sources.append(n)
+		life += energy.life_pips
+		ember += energy.ember_pips
+	var divisor := float(maxi(1, sources.size()))
+	var result := _pips(floori(life / divisor), floori(ember / divisor))
+	result.valid_sources = sources
+	result.source_count = sources.size()
+	result.canister_id = ""
+	if result.life_pips > result.ember_pips:
+		result.canister_id = "life_canister"
+	elif result.ember_pips > result.life_pips:
+		result.canister_id = "ember_canister"
+	elif result.life_pips > 0:
+		result.canister_id = "mixed_canister"
+	result.active = result.canister_id != ""
+	return result
 
 func _refresh_machine_statuses() -> void:
 	for m: Dictionary in machines.values():
-		if not bool(m.enabled):
-			m.status = tr("Paused")
-			continue
-		if str(m.type) == "extractor":
-			var preview := preview_extractor(str(m.biome), m.cell)
-			m.status = tr("Waiting for tide") if bool(preview.active) else tr("Standby (need ≥2 power sources)")
-		else:
-			m.status = tr("Waiting for tide")
+		if not m.enabled: m.status = tr("Paused")
+		elif m.paralyzed_cycles > 0: m.status = tr("Paralyzed")
+		elif m.type == "extractor" and not preview_extractor(m.biome, m.cell).active: m.status = tr("Standby")
+		else: m.status = tr("Waiting for cycle")
 
-# ================================================================ tick & tide resolution
-func _process(delta: float) -> void:
-	if not running or paused: return
-	step(delta, time_scale)
+# ================================================================ attachments
+func _offering_index() -> int:
+	for i in canister_records.size():
+		if canister_records[i].life_pips >= Data.attachments.seabuckthorn.canister_life:
+			return i
+	return -1
 
-func step(delta: float, rate: float = 1.0) -> void:
-	Land.tick(delta, rate, _advance_world)
+func attachment_info(a: Dictionary, include_paralyzed := false) -> Dictionary:
+	var candidates: Array[Vector2i] = []
+	var paired: Array[Vector2i] = []
+	var yields := 0
+	var power := 0
+	var plants := 0
+	for cell in Land.influence(a):
+		var m := machine_at(a.biome, cell)
+		if m.get("type") == "collector" and m.enabled and (include_paralyzed or m.paralyzed_cycles == 0):
+			candidates.append(cell)
+		var c := cultivation_at(a.biome, cell)
+		if c.get("line") != "life" or c.level < 1: continue
+		if cultivation_point_yield(c) > 0: yields += 1
+		if _plant_value(c, "life_pips") > 0: power += 1
+		plants += 1
+	for first in candidates:
+		for other in candidates:
+			var offset := (first - other).abs()
+			var valid := offset == Vector2i(2, 0) or offset == Vector2i(0, 2)
+			if a.type == "crystalline_pod":
+				valid = Vector2(first - a.cell).dot(Vector2(other - a.cell)) < 0
+			if valid:
+				paired.append(first)
+				break
+	var shrub: Dictionary = Data.attachments.seabuckthorn
+	var offering: bool = a.type == "seabuckthorn" and _offering_index() >= 0
+	var can_tame: bool = (yields >= shrub.yield_plants and offering and count("life") >= shrub.cost
+		if a.type == "seabuckthorn" else power > 0 and yields > 0 and plants >= 2)
+	return {"ready": not a.tamed and not paired.is_empty(), "collectors": paired,
+		"yield_count": yields, "power_count": power, "canister": offering, "can_tame": not a.tamed and can_tame}
 
-func _advance_world(dt: float) -> void:
-	# Slice at frame phase transitions so large steps match per-frame ticking.
-	var remaining := dt
-	while remaining > 0.0:
-		var interval := remaining
-		for key: String in machine_frames:
-			var f: Dictionary = machine_frames[key]
-			if str(f.stage) == "empty": continue
-			var phase_left := float(f.remaining)
-			if phase_left > TIME_EPSILON:
-				interval = minf(interval, phase_left)
-		game_time += interval
-		_tick_machine_frames(interval)
-		_rate_time += interval
-		if _rate_time >= 1.0:
-			_rate_time = fmod(_rate_time, 1.0)
-			stats_changed.emit()
-		remaining = maxf(0.0, remaining - interval)
+func dismantle_target(biome: String, cell: Vector2i) -> Dictionary:
+	var is_collector: bool = machine_at(biome, cell).get("type", "") == "collector"
+	var candidate := {}
+	for a: Dictionary in Land.attachments.values():
+		if a.biome != biome or a.tamed: continue
+		if a.dismantling:
+			if a.cell == cell or (is_collector and cell in Land.influence(a)):
+				return {"site": a, "info": attachment_info(a)}
+		elif candidate.is_empty():
+			var info := attachment_info(a)
+			if a.cell == cell or (is_collector and cell in info.collectors):
+				candidate = {"site": a, "info": info}
+	return candidate
 
-func _on_tide_finished() -> void:
-	# Exact post-tide order after Land Steps 1 (flips) & 2 (oasis watering):
-	# Step 3: Cultivations differentiate (Lv.0 -> Lv.1) and upgrade/stagnate (Lv.1+ -> Lv.3).
-	_resolve_cultivations_on_tide()
-	# Step 4: Machines settle once in deterministic order: propagator -> collector -> extractor (UID asc).
-	_resolve_machines_on_tide()
+func start_dismantle(biome: String, cell: Vector2i) -> bool:
+	return _set_dismantling(biome, cell, true)
+
+func cancel_dismantle(biome: String, cell: Vector2i) -> bool:
+	return _set_dismantling(biome, cell, false)
+
+func _set_dismantling(biome: String, cell: Vector2i, start: bool) -> bool:
+	var hit := dismantle_target(biome, cell)
+	if hit.is_empty(): return false
+	var a: Dictionary = hit.site
+	if a.dismantling == start or (start and not hit.info.ready): return false
+	a.dismantling = start
+	Land.rebuild_effects(machines.values())
+	stats_changed.emit()
+	return true
+
+func tame_seabuckthorn(biome: String, cell: Vector2i) -> bool:
+	var a := Land.attachment_at(biome, cell)
+	if a.get("type") != "seabuckthorn" or not attachment_info(a).can_tame: return false
+	var record: Dictionary = canister_records.pop_at(_offering_index())
+	take_items({"life": int(Data.attachments.seabuckthorn.cost), record.type: 1})
+	_tame(a)
+	Land.rebuild_effects(machines.values())
 	_refresh_machine_statuses()
 	stats_changed.emit()
+	return true
 
-func _resolve_machines_on_tide() -> void:
-	for machine_type: String in Data.machine_order:
-		var uids: Array[int] = []
-		for uid: int in machines:
-			var m: Dictionary = machines[uid]
-			if bool(m.enabled) and str(m.type) == machine_type:
-				uids.append(uid)
-		uids.sort()
+func _tame(a: Dictionary) -> void:
+	a.tamed = true
+	a.dismantling = false
+	a.shot_clock = 0
+	if a.biome == active_biome: toast.emit(tr("Tamed %s") % Data.attachments[a.type].name, Color("94dc7e"))
+
+func pod_rays(a: Dictionary) -> Array[Vector2i]:
+	var ends: Array[Vector2i] = []
+	for direction: Vector2i in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
+		var cursor: Vector2i = a.cell
+		for i in int(a.radius):
+			if not Land.in_grid(cursor + direction): break
+			cursor += direction
+			if not machine_at(a.biome, cursor).is_empty() or not frame_at(a.biome, cursor).is_empty(): break
+		if cursor != a.cell: ends.append(cursor)
+	return ends
+
+func _fire_pods() -> void:
+	var cfg: Dictionary = Data.attachments.crystalline_pod
+	for a: Dictionary in Land.attachments.values():
+		if a.type != "crystalline_pod": continue
+		a.shot_clock += 1
+		if a.shot_clock < (cfg.stress_interval if a.stage == 2 and not a.tamed else cfg.shot_interval): continue
+		a.shot_clock = 0
+		var ends := pod_rays(a)
+		for cell in ends:
+			var m := machine_at(a.biome, cell)
+			if m.is_empty(): continue
+			if a.tamed: m.efficiency_mult = 2
+			else: m.paralyzed_cycles = maxi(1, m.paralyzed_cycles)
+		if a.biome == active_biome: pod_fired.emit(a.cell, ends, a.tamed)
+
+func _resolve_attachments() -> int:
+	var reward := 0
+	var changed := false
+	for key: String in Land.attachments.keys():
+		var a: Dictionary = Land.attachments[key]
+		if a.tamed or (a.type == "seabuckthorn" and not a.dismantling): continue
+		var cfg: Dictionary = Data.attachments[a.type]
+		var info := attachment_info(a)
+		if a.type == "crystalline_pod":
+			if info.can_tame or a.tame_progress != 0: changed = true
+			a.tame_progress = a.tame_progress + 1 if info.can_tame else 0
+			if a.tame_progress >= cfg.tame_cycles:
+				_tame(a)
+				changed = true
+				continue
+		if not a.dismantling or not info.ready: continue
+		changed = true
+		if a.stage == 1:
+			a.stage = 2
+			if a.type == "seabuckthorn": a.radius = int(cfg.stress_radius)
+		else:
+			Land.attachments.erase(key)
+			reward += int(cfg.reward)
+			if a.type == "crystalline_pod": global_boost = true
+			if a.biome == active_biome:
+				toast.emit(tr("Dismantled %s · +%d Life") % [cfg.name, cfg.reward], Color("f5d693"))
+	if changed: Land.rebuild_effects(machines.values())
+	return reward
+
+# ================================================================ cycle clock
+func _process(delta: float) -> void:
+	if running and not paused: step(delta, time_scale)
+
+func skip_cycle() -> void:
+	if running: step(CYCLE_SECONDS - cycle_elapsed)
+
+func step(delta: float, rate: float = 1.0) -> void:
+	var remaining := delta * rate
+	while remaining > 0.0:
+		var boundary := CYCLE_SECONDS - cycle_elapsed
+		var interval := minf(boundary, remaining)
+		# A frame completed exactly on the boundary participates in this settlement.
+		for f: Dictionary in machine_frames.values():
+			if f.remaining > TIME_EPSILON: interval = minf(interval, f.remaining)
+		game_time += interval
+		cycle_elapsed += interval
+		remaining = maxf(0, remaining - interval)
+		if not machine_frames.is_empty(): _tick_machine_frames(interval)
+		if boundary - interval <= TIME_EPSILON:
+			_settle_cycle()
+
+func _settle_cycle() -> void:
+	Land.begin_batch()
+	var growth := _resolve_cultivations()
+	_fire_pods()
+	var payout := {}
+	var springs := {}
+	var worked: Array[int] = []
+	var active_machines := false
+	var uids := machines.keys()
+	uids.sort()
+	for kind: String in Data.machine_order:
 		for uid: int in uids:
-			if machines.has(uid):
-				_activate_machine(machines[uid])
+			var m: Dictionary = machines[uid]
+			if m.type != kind: continue
+			if m.biome == active_biome: active_machines = true
+			m.last_output = {}
+			m.was_paralyzed = m.paralyzed_cycles > 0
+			m.last_efficiency = m.efficiency_mult
+			if not m.enabled or m.was_paralyzed: continue
+			if _activate_machine(m, springs):
+				if m.biome == active_biome: worked.append(uid)
+				for item: String in m.last_output:
+					payout[item] = int(payout.get(item, 0)) + m.last_output[item]
+	Land.tick_cooldowns(springs)
+	# Dismantling uses the same paralysis snapshot as production. Rewards start next cycle.
+	global_boost = false
+	var reward := _resolve_attachments()
+	if reward > 0: payout.life = int(payout.get("life", 0)) + reward
+	for m: Dictionary in machines.values():
+		m.paralyzed_cycles = maxi(0, m.paralyzed_cycles - 1)
+		m.efficiency_mult = 2 if global_boost else 1
+	for item: String in payout: inventory[item] = count(item) + payout[item]
+	var withered := 0
+	for key: String in Land.finish_cycle(cycle):
+		var crop: Dictionary = cultivations.get(key, {})
+		if crop.get("line") != "life": continue
+		_erase_cultivation(key)
+		growth[crop.biome] = true
+		if crop.biome == active_biome: withered += 1
+	cycle += 1
+	cycle_elapsed = 0.0
+	_refresh_machine_statuses()
+	Land.end_batch()
+	if not payout.is_empty(): inventory_changed.emit()
+	if growth.has(active_biome): cultivations_changed.emit(active_biome)
+	if withered > 0: toast.emit(tr("Tide · Plants lost ×%d") % withered, Color("e49478"))
+	if active_machines: machines_changed.emit(active_biome)
+	if not worked.is_empty(): machines_worked.emit(worked)
+	stats_changed.emit()
+	cycle_finished.emit(cycle - 1)
 
-func _activate_machine(m: Dictionary) -> void:
-	m.last_output = {}
-	match str(m.type):
+func _activate_machine(m: Dictionary, springs: Dictionary) -> bool:
+	var factor := int(m.efficiency_mult)
+	match m.type:
 		"propagator":
-			var neighbors := Land.machine_neighbors(m.cell, "adjacent")
 			var seeded := 0
-			for cell: Vector2i in neighbors:
-				if Land.seed_plot(str(m.biome), cell):
+			for cell in Land.machine_neighbors(m.cell, "adjacent"):
+				for i in factor:
+					if not Land.seed_plot(m.biome, cell): break
 					seeded += 1
-			m.cycles = int(m.cycles) + seeded
-			if seeded > 0:
-				machine_cycled.emit(int(m.uid))
+			if seeded == 0: return false
 		"collector":
-			var preview := preview_collector(str(m.biome), m.cell)
-			var out: Dictionary = {}
-			if int(preview.life) > 0: out["life"] = int(preview.life)
-			if int(preview.ember) > 0: out["ember"] = int(preview.ember)
-			if not out.is_empty():
-				var total := int(preview.life) + int(preview.ember)
-				m.cycles = int(m.cycles) + total
-				m.last_output = out
-				give_items(out)
-				machine_cycled.emit(int(m.uid))
+			var output := preview_collector(m.biome, m.cell)
+			if output.sources == 0: return false
+			for item: String in ["life", "ember"]:
+				if output[item] > 0: m.last_output[item] = output[item] * factor
 		"extractor":
-			var preview := preview_extractor(str(m.biome), m.cell)
-			if not bool(preview.active):
-				m.status = tr("Standby (need ≥2 power sources)")
-				machines_changed.emit(str(m.biome))
-				return
-			var canister_id := str(preview.canister_id)
-			var record := {
-				"item": canister_id,
-				"name": Data.item_name(canister_id),
-				"life_pct": float(preview.life_pct),
-				"ember_pct": float(preview.ember_pct),
-				"impurity_pct": float(preview.impurity_pct),
-				"biome": str(m.biome),
-				"cell": [m.cell.x, m.cell.y],
-				"uid": int(m.uid),
-				"tide": Land.tide_count,
+			var preview := preview_extractor(m.biome, m.cell)
+			if not preview.active: return false
+			m.last_canister = {
+				"type": preview.canister_id, "cycle": cycle, "biome": m.biome, "cell": [m.cell.x, m.cell.y],
+				"life_pips": preview.life_pips, "ember_pips": preview.ember_pips, "impurity_pips": preview.impurity_pips,
 			}
-			m.last_canister = record
-			canister_records.append(record)
-			m.cycles = int(m.cycles) + 1
-			m.last_output = {canister_id: 1}
-			give_items(m.last_output)
-			machine_cycled.emit(int(m.uid))
-	machines_changed.emit(str(m.biome))
+			m.last_output[preview.canister_id] = factor
+			for i in factor: canister_records.append(m.last_canister.duplicate(true))
+			# One draw per extractor, even at double output. Later UIDs see the spent source.
+			for cell: Vector2i in preview.valid_sources:
+				var land: String = Land.get_parcel(m.biome, cell).land
+				if land == "vein_spring": springs[Land.parcel_key(m.biome, cell)] = true
+				if land in ["vein_spring", "vein_rich"]: Land.consume_vein(m.biome, cell)
+	m.cycles += 1
+	return true
 
 # ================================================================ save / load
 func save_game(path: String = SAVE_PATH) -> bool:
 	if tutorial_session: return false
+	saving.emit()
 	var ms: Array = []
 	for m: Dictionary in machines.values():
-		ms.append({
-			"uid": int(m.uid),
-			"type": str(m.type),
-			"biome": str(m.biome),
-			"cell": [m.cell.x, m.cell.y],
-			"enabled": bool(m.enabled),
-			"cycles": int(m.cycles),
-			"last_output": m.get("last_output", {}),
-			"last_canister": m.get("last_canister", {}),
-		})
+		var entry := m.duplicate()
+		entry.cell = [m.cell.x, m.cell.y]
+		entry.erase("status")
+		ms.append(entry)
 	var data: Dictionary = {
 		"version": SAVE_VERSION,
 		"seed": str(seed_value),
 		"terrain_generator": Land.generation_version,
+		"land": Land.save_state(),
+		"camera": camera_state,
+		"cycle": cycle,
+		"cycle_elapsed": cycle_elapsed,
+		"global_boost": global_boost,
+		"paused": paused,
+		"time_scale": time_scale,
 		"time": game_time,
 		"active_biome": active_biome,
 		"inventory": inventory,
@@ -723,12 +856,6 @@ func save_game(path: String = SAVE_PATH) -> bool:
 		"machines": ms,
 		"canister_records": canister_records,
 		"next_uid": next_uid,
-		"stabilized_cells": Land.stabilized_cells,
-		"terrain_overrides": Land.terrain_overrides,
-		"tide_state": Land.tide_state,
-		"tide_elapsed": Land.tide_elapsed,
-		"tide_count": Land.tide_count,
-		"cleared_attachments": Land.cleared,
 	}
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null: return false
@@ -742,55 +869,63 @@ static func has_save() -> bool:
 
 # JSON numbers parse as floats. Restore integer identity and coordinates too.
 func _restore_canister(raw: Dictionary) -> Dictionary:
-	if raw.is_empty(): return {}
-	var result := raw.duplicate(true)
-	for field: String in ["uid", "tide"]:
-		if result.has(field): result[field] = int(result[field])
-	if result.has("cell"): result.cell = [int(result.cell[0]), int(result.cell[1])]
-	return result
+	if not raw.has("cell") or not raw.cell is Array or raw.cell.size() != 2: return {}
+	# v5 canisters enter the new inventory once, in whole pips. Only v6 is written.
+	if raw.has("item"):
+		raw = {"type": raw.item, "biome": raw.biome, "cell": raw.cell, "cycle": raw.get("tide", 0),
+			"life_pips": roundi(float(raw.get("life_pct", 0)) / 10.0),
+			"ember_pips": roundi(float(raw.get("ember_pct", 0)) / 10.0)}
+	if Data.items.get(raw.get("type"), {}).get("category") != "canister": return {}
+	var record := _pips(maxi(0, int(raw.get("life_pips", 0))), maxi(0, int(raw.get("ember_pips", 0))))
+	record.merge({"type": raw.type, "biome": raw.biome, "cycle": int(raw.cycle),
+		"cell": [int(raw.cell[0]), int(raw.cell[1])]})
+	return record
+
+func _parse_seed_string(d: Dictionary, source: String) -> String:
+	if d.seed is float:
+		# Legacy JSON numbers lose bits above 2^53. Read the original integer token.
+		var token := RegEx.create_from_string(r'"seed"\s*:\s*(-?[0-9]+)(?:\.0+)?(?=\s*[,}])').search(source)
+		return token.get_string(1) if token != null else ""
+	return d.seed if d.seed is String else ""
+
+func _migrate_legacy_crops(d: Dictionary) -> Dictionary:
+	var crops: Dictionary = d.get("cultivations", {})
+	if int(d.get("version", 1)) >= 5: return crops
+	for bud: Dictionary in d.get("life_growth", {}).values():
+		var coords: Array = bud.get("cell", [])
+		if coords.size() != 2 or not Data.biomes.has(bud.get("biome")): continue
+		var cell := Vector2i(int(coords[0]), int(coords[1]))
+		if Land.is_cultivable_land(bud.biome, cell) and machine_at(bud.biome, cell).is_empty():
+			crops[Land.parcel_key(bud.biome, cell)] = {"cell": coords, "biome": bud.biome, "line": "life"}
+	return crops
 
 func load_game(path: String = SAVE_PATH) -> bool:
-	if tutorial_session: return false
-	if not FileAccess.file_exists(path): return false
+	if tutorial_session or not FileAccess.file_exists(path): return false
 	var source := FileAccess.get_file_as_string(path)
 	var parsed: Variant = JSON.parse_string(source)
 	if not parsed is Dictionary: return false
 	var d: Dictionary = parsed
 	if not d.has("seed") or int(d.get("version", 1)) > SAVE_VERSION: return false
-	if d.seed is float:
-		# Legacy JSON numbers lose bits above 2^53. Read the original integer token.
-		var token := RegEx.create_from_string(r'"seed"\s*:\s*(-?[0-9]+)(?:\.0+)?(?=\s*[,}])').search(source)
-		if token == null: return false
-		d.seed = token.get_string(1)
-	if not d.seed is String or not d.seed.is_valid_int(): return false
-	active_biome = d.get("active_biome", "forest")
-	if not Data.biomes.has(active_biome): active_biome = "forest"
-	seed_value = int(d.seed)
+	var seed_text := _parse_seed_string(d, source)
+	if not seed_text.is_valid_int(): return false
+	active_biome = d.get("active_biome", "desert")
+	if not Data.biomes.has(active_biome): active_biome = "desert"
+	seed_value = int(seed_text)
 	Land.generate(seed_value, int(d.get("terrain_generator", Land.GENERATOR_VERSION)))
-	Land.restore_terrain(d.get("terrain_overrides", {}))
-	Land.stabilized_cells = {}
-	var raw_stab: Variant = d.get("stabilized_cells", {})
-	if raw_stab is Dictionary:
-		for k: Variant in raw_stab:
-			if bool(raw_stab[k]):
-				Land.stabilized_cells[str(k)] = true
-	Land.cleared = {}
-	var raw_cleared: Variant = d.get("cleared_attachments", {})
-	if raw_cleared is Dictionary:
-		for k: Variant in raw_cleared:
-			if bool(raw_cleared[k]):
-				Land.cleared[str(k)] = true
-	Land.tide_state = d.get("tide_state", {}).duplicate(true) if d.get("tide_state", {}) is Dictionary else {}
-	Land.tide_elapsed = float(d.get("tide_elapsed", 0.0))
-	if not Land.tide_state.is_empty():
-		Land.tide_elapsed = 0.0
-		Land.tide_state.row = int(Land.tide_state.row)
-		Land.tide_state.edge = int(Land.tide_state.edge)
-	Land.tide_count = int(d.get("tide_count", 0))
-	Land._cache.clear()
+	if d.has("land"):
+		Land.restore_state(d.land)
+	else:
+		Land.stabilized_cells = d.get("stabilized_cells", {})
+		Land.cleared = d.get("cleared_attachments", {})
+		Land.restore_terrain(d.get("terrain_overrides", {}))
 	game_time = float(d.get("time", 0.0))
-	_rate_time = 0.0
-	inventory = {"machine_frame": 6, "silence": 8, "eternity": 8} if int(d.get("version", 1)) < SAVE_VERSION else {}
+	cycle = maxi(1, int(d.get("cycle", 1)))
+	cycle_elapsed = clampf(float(d.get("cycle_elapsed", 0.0)), 0, CYCLE_SECONDS)
+	paused = bool(d.get("paused", false))
+	time_scale = clampf(float(d.get("time_scale", 1.0)), 0, 2)
+	camera_state = d.camera if d.get("camera") is Dictionary else {}
+	global_boost = bool(d.get("global_boost", false))
+	inventory = {"machine_frame": 6, "silence": 8, "eternity": 8} if int(d.get("version", 1)) < 5 else {}
 	var raw_inv: Variant = d.get("inventory", {})
 	if raw_inv is Dictionary:
 		for k: Variant in raw_inv:
@@ -813,33 +948,27 @@ func load_game(path: String = SAVE_PATH) -> bool:
 		next_uid = maxi(next_uid, uid + 1)
 		m.enabled = bool(raw.get("enabled", true))
 		m.cycles = int(raw.get("cycles", 0))
+		m.paralyzed_cycles = maxi(0, int(raw.get("paralyzed_cycles", 0)))
+		m.efficiency_mult = clampi(int(raw.get("efficiency_mult", 1)), 1, 2)
+		m.was_paralyzed = bool(raw.get("was_paralyzed", false))
+		m.last_efficiency = clampi(int(raw.get("last_efficiency", 1)), 1, 2)
 		if raw.get("last_output") is Dictionary:
 			for id: String in raw.last_output: m.last_output[id] = int(raw.last_output[id])
 		if raw.get("last_canister") is Dictionary: m.last_canister = _restore_canister(raw.last_canister)
 		machines[m.uid] = m
 		Land.cleared[Land.parcel_key(mbiome, cell)] = true
-	var crops: Dictionary = d.get("cultivations", {})
-	if int(d.get("version", 1)) < SAVE_VERSION:
-		for bud: Dictionary in d.get("life_growth", {}).values():
-			var coords: Array = bud.get("cell", [])
-			if coords.size() != 2 or not Data.biomes.has(bud.get("biome")): continue
-			var cell := Vector2i(int(coords[0]), int(coords[1]))
-			if not Land.is_cultivable_land(bud.biome, cell) or not machine_at(bud.biome, cell).is_empty(): continue
-			crops[Land.parcel_key(bud.biome, cell)] = {"cell": coords, "biome": bud.biome, "line": "life"}
-			if AUTO_STABILIZE_CULTIVATION_HOST: Land.set_stabilized(bud.biome, cell)
-	_restore_cultivations(crops)
+	_restore_cultivations(_migrate_legacy_crops(d))
 	_restore_machine_frames(d.get("machine_frames", []))
 	canister_records.clear()
 	var raw_cans: Variant = d.get("canister_records", [])
 	if raw_cans is Array:
 		for entry: Variant in raw_cans:
-			if entry is Dictionary and Data.items.has(str(entry.get("item", ""))):
-				canister_records.append(_restore_canister(entry))
+			if not entry is Dictionary: continue
+			var record := _restore_canister(entry)
+			if not record.is_empty(): canister_records.append(record)
 	Land._cache.clear()
-	for b: String in Data.biome_order:
-		Land.parcels_changed.emit(b)
-	paused = false
-	time_scale = 1.0
+	Land.rebuild_effects(machines.values())
+	for b: String in Data.biome_order: Land.parcels_changed.emit(b)
 	running = true
 	_emit_all()
 	return true
@@ -853,7 +982,7 @@ func _restore_cultivations(saved: Variant) -> void:
 		var coords: Variant = raw.get("cell", [])
 		if not Data.biomes.has(biome) or not coords is Array or coords.size() != 2: continue
 		var cell := Vector2i(int(coords[0]), int(coords[1]))
-		if not Land.is_cultivable_land(biome, cell) or not machine_at(biome, cell).is_empty(): continue
+		if not Land.is_machine_site_terrain(biome, cell) or not machine_at(biome, cell).is_empty(): continue
 		var line := str(raw.get("line", ""))
 		if not Data.seedlings.has(line): continue
 		var species := str(raw.get("species", ""))

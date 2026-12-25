@@ -1,99 +1,53 @@
 {
-  "_doc": "纯化地块定义。地块仅绑定地形类型、支撑值、野生附着物与潮汐翻面目标，不再承载元素浓度。",
+  "_doc": "flip_to is the next tide state. Sheet attachments are ambient cover outside the desert. Veins and reservoirs use integer pips.",
   "land_types": {
     "sheet_sand": {
-      "biome": "desert",
-      "name": "Sand",
-      "color": "#B8925C",
-      "height": 0,
-      "sheet": {
-        "base": "Land",
-        "support": 1,
-        "tide": "Flip",
-        "attachment": "矮灌木",
-        "flip_to": "sheet_grass",
-        "attachment_name": "Low Shrub"
-      }
+      "biome": "desert", "name": "Sand", "color": "#D9B375", "height": 0,
+      "sheet": {"base": "Land", "support": 1, "flip_to": "sheet_dirt", "attachment": "矮灌木", "attachment_name": "Low Shrub"}
+    },
+    "sheet_dirt": {
+      "biome": "desert", "name": "Soil", "color": "#9F6244", "height": 0,
+      "sheet": {"base": "Land", "support": 2, "flip_to": "sheet_grass"}
     },
     "sheet_grass": {
-      "biome": "forest",
-      "name": "Grass",
-      "color": "#566E47",
-      "height": 0,
-      "sheet": {
-        "base": "Land",
-        "support": 3,
-        "tide": "Flip",
-        "attachment": "矮草丛",
-        "flip_to": "sheet_sand",
-        "attachment_name": "Grass Tuft"
-      }
-    },
-    "sheet_burnt": {
-      "biome": "volcano",
-      "name": "Burnt Land",
-      "color": "#6D6464",
-      "height": 0,
-      "sheet": {
-        "base": "Land",
-        "support": 3,
-        "tide": "/",
-        "attachment": "/"
-      }
-    },
-    "sheet_river": {
-      "biome": "forest",
-      "name": "River",
-      "color": "#397f9a",
-      "height": -0.15,
-      "sheet": {
-        "base": "Water",
-        "support": 0,
-        "tide": "Flip",
-        "attachment": "/",
-        "flip_to": "sheet_riverbed",
-        "tide_description": "Static water (river tides disabled for testing)"
-      }
-    },
-    "sheet_river_low": {
-      "biome": "forest",
-      "name": "Low River",
-      "color": "#538c91",
-      "height": -0.23,
-      "sheet": {
-        "base": "Water",
-        "support": 0,
-        "tide": "Refills as River",
-        "attachment": "/",
-        "tide_description": "Static water (river tides disabled for testing)"
-      }
-    },
-    "sheet_riverbed": {
-      "biome": "desert",
-      "name": "Riverbed",
-      "color": "#B07A52",
-      "height": -0.29,
-      "sheet": {
-        "base": "Water",
-        "support": 0,
-        "tide": "Flip",
-        "attachment": "/",
-        "flip_to": "sheet_river",
-        "tide_description": "Static riverbed (river tides disabled for testing)"
-      }
+      "biome": "forest", "name": "Grass", "color": "#75A361", "height": 0,
+      "sheet": {"base": "Land", "support": 3, "flip_to": "sheet_sand", "attachment": "矮草丛", "attachment_name": "Grass Tuft"}
     },
     "sheet_oasis": {
-      "biome": "desert",
-      "name": "Oasis",
-      "color": "#6F8C62",
-      "height": -0.06,
-      "sheet": {
-        "base": "Water",
-        "support": 0,
-        "tide": "/",
-        "attachment": "/",
-        "tide_description": "Turns adjacent unstabilized land into Grass after each tide"
-      }
+      "biome": "desert", "name": "Oasis", "color": "#43AFBA", "height": -0.06,
+      "sheet": {"base": "Water", "support": 0}
+    },
+    "vein_shallow": {
+      "biome": "desert", "name": "Shallow Vein", "color": "#92D5A4", "height": 0,
+      "sheet": {"base": "Land", "support": 2, "life_pips": 1}
+    },
+    "vein_rich": {
+      "biome": "desert", "name": "Rich Vein", "color": "#269867", "height": 0,
+      "sheet": {"base": "Land", "support": 3, "life_pips": 3, "uses": 6}
+    },
+    "vein_spring": {
+      "biome": "desert", "name": "Reflux Spring", "color": "#497BC8", "height": 0,
+      "sheet": {"base": "Land", "support": 2, "life_pips": 3, "cooldown": 1}
+    },
+    "vein_ember_mix": {
+      "biome": "desert", "name": "Ember Vein", "color": "#DF743F", "height": 0,
+      "sheet": {"base": "Land", "support": 2, "life_pips": 3, "ember_pips": 2}
+    },
+    "sheet_burnt": {
+      "biome": "volcano", "name": "Burnt Land", "color": "#6D6464", "height": 0,
+      "sheet": {"base": "Land", "support": 3}
+    },
+    "sheet_river": {
+      "biome": "forest", "name": "River", "color": "#397F9A", "height": -0.15,
+      "sheet": {"base": "Water", "support": 0}
+    },
+    "sheet_river_low": {
+      "biome": "forest", "name": "Low River", "color": "#538C91", "height": -0.23,
+      "sheet": {"base": "Water", "support": 0}
+    },
+    "sheet_riverbed": {
+      "biome": "desert", "name": "Riverbed", "color": "#B07A52", "height": -0.29,
+      "sheet": {"base": "Water", "support": 0}
     }
   }
 }

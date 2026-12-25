@@ -4,8 +4,8 @@ const CENTER := Vector2i(5,5)
 
 func _ready() -> void:
 	Settings.autosave_seconds = 0
-	Settings.tide_seconds = 0
 	Sim.new_game(2026)
+	Sim.active_biome = B
 	Sim.paused = true
 	var terrain := {}
 	var cells := Land.machine_neighbors(CENTER,"surrounding")
@@ -56,15 +56,48 @@ func _ready() -> void:
 		i += 1
 	view.select_cell(CENTER)
 	game.hud._refresh_inspector()
-	Land.start_tide()
-	Sim.step(Land.TIDE_ROW_SECONDS * Land.GRID)
+	Sim.skip_cycle()
 	await get_tree().process_frame
 	await get_tree().process_frame
 	assert(Sim.canister_records.size() == 1)
-	assert(game.hud._canister_preview.text.contains(Data.item_name(Sim.latest_canister().item)))
+	assert(game.hud._canister_preview.text.contains(Data.item_name(Sim.latest_canister().type)))
 	for cell in cells:
 		Sim.remove_cultivation(B,cell)
 	assert(view._growth_nodes.is_empty())
 	assert(not Sim.preview_extractor(B,CENTER).active)
-	print("GROWTH VIEW OK: seedlings, six models, level scale, status, preview, pause and codex")
+	_tide_on_plants(game)
+	print("GROWTH VIEW OK: seedlings, six models, level scale, status, preview, pause, codex and tide survival")
 	get_tree().quit()
+
+func _tide_on_plants(game: Node) -> void:
+	const D := "desert"
+	Sim.new_game(2026)
+	Sim.paused = true
+	Sim.step(60)
+	var exposed: Vector2i = Land.tide_targets[D][0]
+	var rooted: Vector2i = Land.tide_targets[D][1]
+	var sheltered := Vector2i.ZERO
+	for cell in Land.machine_neighbors(Land.start_oasis, "adjacent"):
+		if Land.is_cultivable_land(D,cell):
+			sheltered = cell
+			break
+	Land.restore_terrain({Land.parcel_key(D,exposed):"sheet_grass", Land.parcel_key(D,rooted):"sheet_grass"})
+	game._load_biome(D)
+	for cell: Vector2i in [exposed, rooted, sheltered]:
+		assert(Sim.plant_cultivation("life",D,cell) == "")
+		assert(not Land.is_stabilized(D,cell) and game.view._growth_nodes.has(Land.parcel_key(D,cell)))
+	assert(Land.tide_immune(D,sheltered) and sheltered not in Land.tide_targets[D])
+	for cell in Land.machine_neighbors(rooted, "adjacent"):
+		var nearby := Land.machine_neighbors(cell, "adjacent")
+		if exposed in nearby or sheltered in nearby or Sim.can_place_frame(D,cell) != "": continue
+		assert(Sim.place_machine_frame(D,cell) == "" and Sim.inject_frame(D,cell,"eternity") == "")
+		break
+	Sim.step(40)
+	assert(Land.is_stabilized(D,rooted) and not Land.tide_immune(D,exposed))
+	Sim.skip_cycle()
+	assert(Sim.cycle == 7 and Land.get_parcel(D,exposed).land == "sheet_sand")
+	assert(Sim.cultivation_at(D,exposed).is_empty() and not game.view._growth_nodes.has(Land.parcel_key(D,exposed)))
+	for cell: Vector2i in [rooted, sheltered]:
+		assert(Land.get_parcel(D,cell).land == "sheet_grass" and not Sim.cultivation_at(D,cell).is_empty())
+		assert(game.view._growth_nodes.has(Land.parcel_key(D,cell)))
+	assert(not Land.is_stabilized(D,sheltered))

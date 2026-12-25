@@ -1,0 +1,22 @@
+{
+  "attachments": {
+    "seabuckthorn": {
+      "name": "Seabuckthorn",
+      "radius": 1,
+      "stress_radius": 2,
+      "reward": 4,
+      "yield_plants": 4,
+      "canister_life": 2,
+      "cost": 4,
+      "life_pips": 5
+    },
+    "crystalline_pod": {
+      "name": "Crystalline Pod",
+      "radius": 2,
+      "reward": 6,
+      "shot_interval": 2,
+      "stress_interval": 1,
+      "tame_cycles": 2
+    }
+  }
+}

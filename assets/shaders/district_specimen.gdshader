@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode specular_disabled;
 
 uniform sampler2D albedo_plates : source_color, filter_nearest_mipmap_anisotropic, repeat_disable;
+uniform bool inked = false;
 varying vec2 paint_uv;
 varying flat float plate;
 varying float face_value;
@@ -40,11 +41,14 @@ void fragment() {
 	vec2 dx = clamp(dFdx(p)*31.,vec2(-12.),vec2(12.))/256.;
 	vec2 dy = clamp(dFdy(p)*31.,vec2(-12.),vec2(12.))/256.;
 	vec3 paint = textureGrad(albedo_plates, atlas_uv, dx, dy).rgb;
+	if (inked) {
+		paint = COLOR.rgb * (0.72 + 0.56 * dot(paint, vec3(.27,.56,.17)));
+	}
 	float value = clamp(.80 + .48*face_value,.80,1.18);
 	float overhead = smoothstep(-.38,.62,sky_facing);
 	ALBEDO = paint * value * mix(vec3(.80,.84,.98),vec3(1.04,1.025,.99),overhead);
 	ROUGHNESS = 1.;
-	if (plate == 2. || plate == 8.) {
+	if (plate == 2. || plate == 8. || (inked && plate == 5.)) {
 		float vein = smoothstep(.18,.78,max(paint.r,max(paint.b,paint.g)));
 		EMISSION = paint*vein*(.34 + .06*sin(TIME*1.47+paint_uv.y));
 	}

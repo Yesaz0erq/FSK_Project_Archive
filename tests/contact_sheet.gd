@@ -16,7 +16,7 @@ func _ready() -> void:
 		var icon := Art.item(id)
 		assert(icon != null and icon.get_width() > 0)
 		items.append(icon.get_image())
-	var output := "res://docs"
+	var output := "res://.godot" if DisplayServer.get_name() == "headless" else "res://docs"
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--output-dir="): output = arg.trim_prefix("--output-dir=")
 	var ok := _sheet(machines, 3, output.path_join("contact_sheet_machines.png"), Color("17273b"))

@@ -1,13 +1,12 @@
 extends Node
 
 const Flora := preload("res://tests/flora_scene_fixture.gd")
-var _destination := OS.get_cache_dir().path_join("ProjectArchive/landscape")
+var _destination := ProjectSettings.globalize_path("res://.godot/landscape")
 var _game: Node
 
 func _ready() -> void:
 	get_window().size = Vector2i(1600,960)
 	Settings.autosave_seconds = 0
-	Settings.tide_seconds = 0
 	Sim.new_game(2026, false, {"machine_frame": 12})
 	Sim.set_process(false)
 	for id: String in Data.biome_order: Flora.grow_starters(id)

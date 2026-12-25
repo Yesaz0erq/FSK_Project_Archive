@@ -10,7 +10,6 @@ func _ready() -> void:
 		if arg.begins_with("--output-dir="): _output = arg.trim_prefix("--output-dir=")
 		if arg.begins_with("--seed="): seed_value = arg.trim_prefix("--seed=").to_int()
 	if not _output.is_empty(): DirAccess.make_dir_recursive_absolute(_output)
-	Settings.tide_seconds = 0.0
 	Settings.autosave_seconds = 0.0
 	Sim.new_game(seed_value)
 	Sim.set_process(false)
@@ -18,21 +17,27 @@ func _ready() -> void:
 	_game = GAME.instantiate()
 	add_child(_game)
 	_game.hud.hide()
-	await get_tree().create_timer(1.6).timeout
-	var high := _check_mouths(false)
+	assert(Land.river_mouths.desert.is_empty())
+	assert(not _game.view.scenery.has_node("UpstreamCrossing"))
+	for i in range(-10, 11):
+		assert(not _game.view.scenery.land.is_water_at(i, 15.0))
+		assert(not _game.view.scenery.land.is_water_at(15.0, i))
+	await _game.travel("forest")
+	assert(_game.view.scenery.has_node("UpstreamCrossing"))
+	assert(Land.river_mouths.forest.size() == 2)
+	var high := _check_mouths()
 	await _shot("full")
-	for stage in ["ebb", "refill"]:
-		Land.start_tide()
-		Land.tick(Land.TIDE_ROW_SECONDS * Land.GRID + 0.001)
-		await get_tree().create_timer(1.35).timeout
-		assert(_game.view._tide_tweens.is_empty())
-		var levels := _check_mouths(Land.ENABLE_RIVER_TIDE_FLOW and stage == "ebb")
-		if not Land.ENABLE_RIVER_TIDE_FLOW or stage == "refill": assert(levels == high)
-		if stage == "ebb": await _shot(stage)
+	for i in 2:
+		Sim.step(Sim.CYCLE_SECONDS * Land.TIDE_INTERVAL)
+		assert(_game.view._wave.visible)
+		await get_tree().create_timer(_game.view.WAVE_SECONDS + .3).timeout
+		assert(not _game.view._wave.visible)
+		assert(_check_mouths() == high)
+		if i == 0: await _shot("after-tide")
 	print("RIVER LANDSCAPE OK · seed=", seed_value, " · ", Land.river_mouths.forest)
 	get_tree().quit()
 
-func _check_mouths(ebb: bool) -> Array:
+func _check_mouths() -> Array:
 	var view: Node3D = _game.view
 	var terrain: Node3D = view.scenery.land
 	var fence: MeshInstance3D = view.scenery.get_node("WorkspaceFence")
@@ -62,8 +67,7 @@ func _check_mouths(ebb: bool) -> Array:
 			if mouth.edge < 2: t = 1.0 - t
 			var point := terrain.to_global(Vector3(lerpf(distant.x, distant.y, t), 0, axis * (terrain.EDGE + 8.0)))
 			assert(terrain.is_water_at(point.x, point.z) == wet)
-		if ebb: assert(kinds.has("sheet_river_low") and kinds.has("sheet_riverbed"))
-		else: assert(kinds.keys() == ["sheet_river"])
+		assert(kinds.keys() == ["sheet_river"])
 	return levels
 
 func _shot(stage: String) -> void:

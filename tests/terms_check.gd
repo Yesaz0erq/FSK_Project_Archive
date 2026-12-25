@@ -3,7 +3,6 @@ const LIFE := Vector2i(2, 2)
 const EMBER := Vector2i(8, 8)
 const GRASS := LIFE + Vector2i.RIGHT
 const SAND := EMBER + Vector2i.RIGHT
-var flips: int = 0
 var han := RegEx.create_from_string(r"\p{sc=Han}")
 
 func _ready() -> void:
@@ -14,12 +13,8 @@ func _ready() -> void:
 	var cell := Vector2i(3,4)
 	var life := Sim.count("life")
 	assert(Data.cultivations.size() == 6 and Data.item_order.size() == 8)
-	Land.tide_tile_changed.connect(func(_b: String, _c: Vector2i, old: String, next: String, _e: int) -> void:
-		assert(Data.land_types[old].sheet.flip_to == next)
-		flips += 1)
-	Land.start_tide()
-	for i in Land.GRID: Land.tick(Land.TIDE_ROW_SECONDS)
-	assert(flips > 0)
+	Sim.step(120.0)
+	assert(Sim.cycle == 7 and Land.tide_count == 1)
 	assert(Sim.count("life") == life)
 	_prepare_board()
 	var game: Node = load("res://scenes/game.tscn").instantiate()
@@ -30,18 +25,18 @@ func _ready() -> void:
 		_check_language(game, locale == "zh_CN")
 		await _check_glossary(locale)
 	game.view.select_cell(cell)
-	for mode in ["cultivation","power","support","none"]: game.hud.set_view_mode(mode)
+	for mode in ["terrain","power","attachments","tide","grid","none"]: game.hud.set_view_mode(mode)
 	await get_tree().create_timer(2.0).timeout
 	if DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("res://docs/world-terms-preview.png")
-	print("TERMS CHECK OK: catalogs, paired flips, bilingual inspectors and glossary, catalysts, models, machine statuses, overlays")
+	print("TERMS CHECK OK: catalogs, cycle and tide, bilingual inspectors and glossary, catalysts, models, machine statuses, overlays")
 	get_tree().quit()
 
 func _prepare_board() -> void:
 	Sim.new_game(2026)
 	Sim.paused = true
-	# Only the wild attachment can turn each seedling into a power source.
+	Sim.active_biome = "forest"
 	var terrain := {}
 	for host: Vector2i in [LIFE, EMBER]:
 		terrain[Land.parcel_key("forest", host)] = "sheet_burnt"
@@ -49,6 +44,8 @@ func _prepare_board() -> void:
 			terrain[Land.parcel_key("forest", n)] = "sheet_burnt" if host == LIFE else "sheet_river"
 	terrain[Land.parcel_key("forest", GRASS)] = "sheet_grass"
 	terrain[Land.parcel_key("forest", SAND)] = "sheet_sand"
+	terrain[Land.parcel_key("forest", LIFE + Vector2i.UP)] = "sheet_oasis"
+	terrain[Land.parcel_key("forest", EMBER + Vector2i.UP)] = "sheet_sand"
 	for i in 3:
 		var cell := Vector2i(4 + i, 5)
 		terrain[Land.parcel_key("forest", cell)] = "sheet_burnt"
@@ -68,13 +65,18 @@ func _inspector(game: Node, cell: Vector2i) -> String:
 
 func _check_language(game: Node, zh: bool) -> void:
 	assert(Sim.machines[1].status == ("已暂停" if zh else "Paused"))
-	assert(Sim.machines[2].status == ("等待潮汐" if zh else "Waiting for tide"))
-	assert(Sim.machines[3].status == ("待机（需 ≥2 邻格供能来源）" if zh else "Standby (need ≥2 power sources)"))
+	assert(Sim.machines[2].status == ("等待星刻" if zh else "Waiting for cycle"))
+	assert(Sim.machines[3].status == ("待机" if zh else "Standby"))
 	assert(_inspector(game, Vector2i(6, 5)).contains(Sim.machines[3].status))
 	for land: Dictionary in Data.land_types.values():
 		var sheet: Dictionary = land.sheet
-		for label: String in [land.name, sheet.base, sheet.tide, sheet.get("tide_description", "/")]:
+		for label: String in [land.name, sheet.base]:
 			if label != "/": assert((han.search(label) != null) == zh)
+	for definition: Dictionary in Data.attachments.values():
+		assert((han.search(definition.name) != null) == zh)
+	for definition: Dictionary in Data.cultivations.values():
+		for rule: String in definition.condition_text.values():
+			assert((han.search(rule) != null) == zh)
 	game.view._recolor_tiles()
 	for cell: Vector2i in [GRASS, SAND]:
 		var p := Land.get_parcel("forest", cell)
@@ -84,7 +86,7 @@ func _check_language(game: Node, zh: bool) -> void:
 		var tile: MeshInstance3D = game.view._tiles[cell]
 		assert(tile.get_meta("wild") == p.attachment and tile.get_node("Wild").mesh != null)
 		var text := _inspector(game, cell)
-		assert(text.contains("基础：土地 · 潮汐：翻转" if zh else "Base: Land · Tide: Flip"))
+		assert(text.contains(p.land_name))
 		if zh:
 			assert(p.land_name == ("草地" if grass else "沙地") and text.contains(p.attachment))
 		else:
@@ -113,6 +115,6 @@ func _check_glossary(locale: String) -> void:
 		assert(labels.any(func(l: Label) -> bool: return l.text == definition))
 		assert((han.search(term) != null) == zh and (han.search(definition) != null) == zh)
 		seen[term] = true
-	assert(seen.size() == 16)
+	assert(seen.size() == entries.size() and seen.size() >= 16)
 	window.hide()
 	window.queue_free()

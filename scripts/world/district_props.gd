@@ -14,6 +14,7 @@ const SPECIES := {
 	"snow": ["fir", "ice_spire", "juniper", "frost"],
 }
 static var _models: Dictionary = {}
+static var _mineral_ink: ShaderMaterial
 var _st: SurfaceTool
 var _sculpt := RandomNumberGenerator.new()
 var _locations := RandomNumberGenerator.new()
@@ -88,6 +89,7 @@ func _model(kind: String, key: String) -> ArrayMesh:
 	_sculpt.seed = hash("district sculpture/" + key)
 	_st = SurfaceTool.new()
 	_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var inked := kind.begins_with("vein_") or kind.begins_with("seabuckthorn") or kind.begins_with("crystalline_pod") or kind in ["sheet_dirt", "bramble", "bound", "occupied"]
 	match kind:
 		"矮草丛", "矮灌木", "life", "ember", "life_yield_herb", "life_power_fern", "life_crown_tree", "ember_yield_gravel", "ember_power_crystal", "ember_core_vein":
 			_plot_specimen(kind)
@@ -108,7 +110,12 @@ func _model(kind: String, key: String) -> ArrayMesh:
 		"ice_spire": _ice_spire()
 		"juniper": _juniper()
 		"frost": _frost()
-	_st.set_material(SPECIMEN_MATERIAL)
+		_:
+			if inked: _desert_specimen(kind)
+	if inked and not _mineral_ink:
+		_mineral_ink = SPECIMEN_MATERIAL.duplicate()
+		_mineral_ink.set_shader_parameter("inked", true)
+	_st.set_material(_mineral_ink if inked else SPECIMEN_MATERIAL)
 	_st.index()
 	return _st.commit()
 
@@ -476,3 +483,75 @@ func _plot_specimen(kind: String) -> void:
 				_crystal(offset, (1.56 if vein else 1.12) - .12 * i, .24, offset * .55,
 					Color("993044"), Color("ffbf4e") if vein else Color("ff6640"), Paint.MAGMA)
 			if vein: _crown(Vector3.UP * .65, .46, .48, Color("de4328"), Color("ffec7d"), Paint.MAGMA)
+
+# One painted, replaceable mesh per deposit, ground mark and attachment stage.
+func _desert_specimen(kind: String) -> void:
+	const JADE := Color("70f6ac")
+	const BRONZE := Color("d6a366")
+	const WOOD := Color("73414c")
+	if kind == "sheet_dirt":
+		for i in 7:
+			var point := _radial(i * 2.4, sqrt(float(i)) * .23, -.025)
+			_sandstone(point, Vector2(.16, .096), .07, [1.0,.68,.44], [Color("884935"),Color("c47c5a")], Vector2(.05,.02))
+	elif kind in ["bramble", "bound", "occupied"]:
+		# A low rim leaves the center free for frames and cultivations.
+		for i in 4:
+			var p := Vector3(.62,.07,.62).rotated(Vector3.UP, i * PI * .5)
+			var q := p.rotated(Vector3.UP, PI * .5)
+			match kind:
+				"bramble":
+					_stick(p, q, .036, .054, WOOD)
+					for j in 3:
+						var bud := p.lerp(q, .18 + .31 * j)
+						_stick(bud, bud * .88 + Vector3.UP * .19, .075, .001, BRONZE)
+				"bound":
+					_stick(p, q, .045, .045, BRONZE, 5, Paint.BRONZE)
+					_stick(p, p + Vector3.UP * .13, .07, .04, WOOD)
+				"occupied":
+					_leaf(p, i * -PI * .5 - PI * .75, .53, .2, .13, JADE, .15)
+	elif kind == "vein_shallow":
+		for i in 3:
+			var p := _radial(i * 2.1, .13, .03)
+			_stick(p, p * 4.6 - Vector3.UP * .08, .11, .025, JADE, 5, Paint.QUARTZ)
+		_crystal(Vector3.ZERO, .36, .17, Vector3.ZERO, Color("349e83"), JADE)
+	elif kind.begins_with("vein_spring"):
+		var cool := kind.ends_with("cool")
+		var hue := Color("667685") if cool else Color("60efec")
+		_stick(Vector3.ZERO, Vector3.UP * .088, .56, .49, Color("346e78"), 12, Paint.QUARTZ)
+		_stick(Vector3.UP * .08, Vector3.UP * .108, .36, .31, hue, 10, Paint.QUARTZ)
+		for i in 8:
+			var point := _radial(i * PI * .25, .48, .03)
+			_stick(point, point * .98 + Vector3.UP * (.13 if i % 2 else .21), .11, .07, BRONZE)
+		if not cool:
+			_crown(Vector3.UP * .44, .2, .54, Color("42b4c6"), Color("dfffff"), Paint.QUARTZ)
+	elif kind.begins_with("vein_"):
+		for i in 5:
+			var p := _radial(i * 2.4, sqrt(float(i)) * .21, .05)
+			var hot := kind == "vein_ember_mix" and i % 2 == 1
+			var hue := Color("ff922e") if hot else JADE
+			_crystal(p, .73 - i * .085, .17, p * .38, hue.darkened(.27), hue, Paint.MAGMA if hot else Paint.QUARTZ)
+	elif kind.begins_with("seabuckthorn"):
+		var angry := kind.ends_with("angry")
+		var tame := kind.ends_with("tamed")
+		var fruit := JADE if tame else (Color("ff5641") if angry else Color("ffac37"))
+		for i in (10 if angry else 7):
+			var a := i * 2.4
+			var tip := _radial(a, .47, .62 + .16 * (i % 3))
+			_stick(Vector3.ZERO, tip, .105, .042, WOOD)
+			_leaf(tip * .86, a, .25, .34, .14, Color("72c18b") if tame else Color("9ea855"))
+			_crown(tip, .2, .26, fruit.darkened(.17), fruit, Paint.QUARTZ if tame else Paint.FRUIT)
+			if not tame:
+				_stick(tip, tip * 1.15 + Vector3.UP * (.44 if angry else .18), .082, .001, BRONZE)
+		if tame: _crystal(Vector3.UP * .68, .91, .26, Vector3.ZERO, Color("31bb99"), JADE)
+	elif kind.begins_with("crystalline_pod"):
+		var angry := kind.ends_with("angry")
+		var hue := JADE if kind.ends_with("tamed") else (Color("ff518a") if angry else Color("ad92ff"))
+		var heart := Vector3.UP * .92
+		_stick(Vector3.ZERO, heart, .23, .16, WOOD)
+		_crown(heart, .42, .82, hue.darkened(.14), hue.lightened(.4), Paint.QUARTZ)
+		for i in 4:
+			var a := i * PI * .5
+			var point := _radial(a, .34, .09)
+			_crystal(point, 1.46 if angry else 1.22, .18, point * .36, hue.darkened(.45), hue)
+			_stick(heart, heart + _radial(a, .73, .0), .16, .015, hue, 5, Paint.QUARTZ)
+			_leaf(Vector3.ZERO, a + .78, .64, .71, .17, BRONZE, .14, Paint.BRONZE)

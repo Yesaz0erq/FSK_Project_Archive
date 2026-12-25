@@ -14,8 +14,9 @@ func _ready() -> void:
 	assert(title.get_child(1).layer == 5)
 	var panel: Control = title.get_child(1).get_child(0).get_child(0)
 	assert(panel.get_global_rect().end.y < get_viewport().get_visible_rect().size.y)
-	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png(output_dir.path_join("title-hd-clarity.png"))
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(output_dir.path_join("title-hd-clarity.png"))
 	title.queue_free()
 	await get_tree().process_frame
 	Sim.new_game(2026)
@@ -24,6 +25,14 @@ func _ready() -> void:
 	add_child(game)
 	game.view.select_cell(Vector2i(3,4))
 	await get_tree().create_timer(2.0).timeout
+	var screen := get_viewport().get_visible_rect()
+	assert(screen.encloses(game.hud._inspect_box.get_global_rect()))
+	assert(screen.encloses(game.hud._skip_button.get_global_rect()))
+	assert(game.view.camera.current and game.view._tiles.size() == 121)
+	if DisplayServer.get_name() == "headless":
+		print("HD CLARITY · title, inspector, cycle controls and full board fit ", screen.size)
+		get_tree().quit()
+		return
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(output_dir.path_join("game-hd-clarity.png"))
 	game.hud.hide()

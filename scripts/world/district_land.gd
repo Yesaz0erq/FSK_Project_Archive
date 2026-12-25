@@ -8,7 +8,6 @@ const GroundShader := preload("res://assets/shaders/district_ground.gdshader")
 const TILE := 1.6
 const EDGE := 8.8
 const COLLAR := 12.0
-const TIDE_BLEND_SECONDS := Land.TIDE_ROW_SECONDS * 0.56
 const LAST := 10
 const IDS := ["sheet_sand", "sheet_grass", "sheet_burnt", "sheet_river", "sheet_riverbed", "sheet_oasis", "sheet_river_low"]
 const DELTAS := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)]
@@ -22,9 +21,6 @@ var _horizontal: bool
 var _bend_rate: float
 var _bend_size: float
 var _levels := PackedFloat32Array()
-var _level_from := PackedFloat32Array()
-var _level_target := PackedFloat32Array()
-var _level_time := 0.0
 var _widths := Vector2i.ZERO
 var _relief := FastNoiseLite.new()
 var _detail := FastNoiseLite.new()
@@ -62,18 +58,18 @@ func build(biome_id: String, seed_value: int) -> void:
 			if x == 0 or y == 0 or x == LAST or y == LAST:
 				_read_border(Vector2i(x, y))
 	var mouths: Array = Land.river_mouths[biome]
-	_horizontal = int(mouths[0].edge) == 0
+	_horizontal = not mouths.is_empty() and int(mouths[0].edge) == 0
 	rotation.y = PI * 0.5 if _horizontal else 0.0
 	for mouth: Dictionary in mouths:
 		var span := Vector2((int(mouth.first) - 5.5) * TILE, (int(mouth.last) - 4.5) * TILE)
 		_mouths.append(Vector2(-span.y, -span.x) if _horizontal else span)
-	_widths = Vector2i(roundi((_mouths[0].y - _mouths[0].x) / TILE), roundi((_mouths[1].y - _mouths[1].x) / TILE))
+		_widths[_mouths.size() - 1] = int(mouth.last) - int(mouth.first) + 1
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([_seed, biome, "watershed"])
 	_bend_rate = rng.randf_range(0.10, 0.21)
 	_bend_size = rng.randf_range(2.0, 4.4)
 	crossing_z = (EDGE + rng.randf_range(4.5, 7.0)) * (-1.0 if rng.randf() < 0.5 else 1.0)
-	_update_levels(true)
+	_read_water_levels()
 	# Bilaterally symmetric spacing gives the border real half-tile resolution
 	# and keeps distant triangles large enough to avoid unnecessary geometry.
 	var positive := PackedFloat32Array()
@@ -88,7 +84,7 @@ func build(biome_id: String, seed_value: int) -> void:
 	if _seed != _cached_seed:
 		_valleys.clear()
 		_cached_seed = _seed
-	var route_key := [biome, _horizontal, _mouths[0], _mouths[1]]
+	var route_key := [biome, _horizontal, _mouths]
 	if not _valleys.has(route_key): _valleys[route_key] = _build_surface(false)
 	outer.mesh = _valleys[route_key]
 	outer.material_override = _mat
@@ -112,9 +108,10 @@ func build(biome_id: String, seed_value: int) -> void:
 func _read_border(cell: Vector2i) -> void:
 	var p := Land.get_parcel(biome, cell)
 	var id: String = p.land
-	_borders[cell] = {"height": float(p.height), "kind": IDS.find(id)}
+	_borders[cell] = {"height": float(p.height), "kind": maxi(IDS.find(id), 0)}
 
 func river_span_at(z: float) -> Vector2:
+	if _mouths.is_empty(): return Vector2.ZERO
 	var mouth := _mouths[0 if z < 0.0 else 1]
 	var d := maxf(0.0, absf(z) - EDGE)
 	var angle := _phase if z < 0.0 else _phase + 2.4
@@ -125,7 +122,7 @@ func river_span_at(z: float) -> Vector2:
 	return Vector2(center - width, center + width)
 
 func _source_x(x: float, z: float, reverse: bool) -> float:
-	if absf(z) <= EDGE: return x
+	if _mouths.is_empty() or absf(z) <= EDGE: return x
 	var inner := _mouths[0 if z < 0 else 1]
 	var outer := river_span_at(z)
 	var a := outer if reverse else inner
@@ -142,41 +139,19 @@ func _owner(x: float, z: float) -> Vector2i:
 	var p := _world_point(x,z) / TILE + Vector2(5.5,5.5)
 	return Vector2i(floori(p.x), floori(p.y)).clamp(Vector2i.ZERO, Vector2i(LAST,LAST))
 
-func _update_levels(initial := false) -> void:
-	# Sample each mouth parcel independently so exposed bars continue across
-	# the boundary on the same side as their source parcel.
-	var target := PackedFloat32Array()
-	target.resize(22)
-	for arm in 2:
+func _read_water_levels() -> void:
+	_levels.resize(22)
+	for arm in _mouths.size():
 		var z := -EDGE if arm == 0 else EDGE
 		for i in _widths[arm]:
 			var x := _mouths[arm].x + (i + 0.5) * TILE
 			var kind := int(_borders[_owner(x,z)].kind)
-			target[11*arm+i] = 1.0 if kind == 3 else (0.5 if kind == 6 else 0.0)
-	if initial:
-		_levels = target.duplicate()
-		_level_target = target
-		_mat.set_shader_parameter("river_levels", _levels)
-		_mat.set_shader_parameter("mouth_widths", _widths)
-		set_process(false)
-	elif target != _level_target:
-		# Start at the visible surface even if the next row arrives mid-blend.
-		_level_from = _levels.duplicate()
-		_level_target = target
-		_level_time = 0.0
-		set_process(true)
-
-func _process(delta: float) -> void:
-	if Sim.paused: return
-	_level_time += delta * (Sim.time_scale if Land.tide_state.is_empty() else 1.0)
-	var t := smoothstep(0.0,TIDE_BLEND_SECONDS,_level_time)
-	for i in _levels.size():
-		_levels[i] = lerpf(_level_from[i],_level_target[i],t)
+			_levels[11*arm+i] = 1.0 if kind == 3 else (0.5 if kind == 6 else 0.0)
 	_mat.set_shader_parameter("river_levels", _levels)
-	if _level_time >= TIDE_BLEND_SECONDS: set_process(false)
+	_mat.set_shader_parameter("mouth_widths", _widths)
 
 func _reach(ox: float, z: float) -> float:
-	if absf(z) < EDGE - 0.001: return 0.0
+	if _mouths.is_empty() or absf(z) < EDGE - 0.001: return 0.0
 	var mouth := _mouths[0 if z < 0.0 else 1]
 	return signf(z) * (3.0 + clampf(inverse_lerp(mouth.x,mouth.y,ox), -1.0, 2.0))
 
@@ -189,7 +164,7 @@ func _water_height(z: float) -> float:
 	return -0.15 - maxf(0.0, absf(z) - EDGE) * 0.011
 
 func _channel_distance(x: float, z: float) -> float:
-	if absf(z) < EDGE - 0.01: return 1000.0
+	if _mouths.is_empty() or absf(z) < EDGE - 0.01: return 1000.0
 	var span_at := river_span_at(z)
 	return maxf(span_at.x - x, x - span_at.y)
 
@@ -272,6 +247,7 @@ func is_channel_at(x: float, z: float) -> bool:
 	return maxf(absf(ox),absf(p.y)) <= EDGE + 1.5 and int(_borders.get(_owner(ox,p.y), {}).get("kind",-1)) in [3,4,5,6]
 
 func is_crossing_at(x: float, z: float) -> bool:
+	if _mouths.is_empty(): return false
 	var p := _river_point(x,z)
 	if absf(p.y - crossing_z) > 1.75: return false
 	var span_at := river_span_at(crossing_z)
@@ -297,13 +273,8 @@ func refresh_boundary(cell: Vector2i) -> void:
 func _rebuild_margin() -> void:
 	if not _refresh_pending: return
 	_refresh_pending = false
-	if Land.ENABLE_RIVER_TIDE_FLOW: _update_levels()
 	_lip.mesh = _build_surface(true)
 	margin_rebuilt.emit()
-
-func settle_wave() -> void:
-	if _refresh_pending: _rebuild_margin()
-	if is_processing(): _update_levels(true)
 
 func _build_surface(margin: bool) -> ArrayMesh:
 	var st := SurfaceTool.new()

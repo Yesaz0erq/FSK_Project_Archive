@@ -16,7 +16,7 @@ var tutorial_overlay: Control
 
 var hud: CanvasLayer
 var view: Node3D
-var biome: String = "forest"
+var biome: String = "desert"
 var _fade: ColorRect
 var _transition := ShaderMaterial.new()
 var _arrival: Tween
@@ -34,8 +34,9 @@ func _ready() -> void:
 		Sim.start_tutorial()
 	elif not Sim.running:
 		Sim.new_game(randi() % 1000000)
-	elif Data.biomes.has(Sim.active_biome):
+	if Data.biomes.has(Sim.active_biome):
 		biome = Sim.active_biome
+	Sim.saving.connect(_remember_camera)
 	hud = HudScript.new()
 	add_child(hud)
 	hud.travel_requested.connect(travel)
@@ -50,7 +51,7 @@ func _ready() -> void:
 	radial.time_control_at = hud.time_control_at
 	context_layer.add_child(radial)
 	radial.chosen.connect(_context_action)
-	radial.pause_time_requested.connect(hud._set_speed.bind(0.0))
+	radial.pause_time_requested.connect(hud.toggle_pause)
 	if tutorial_mode:
 		tutorial = TutorialDirector.new()
 		add_child(tutorial)
@@ -61,6 +62,7 @@ func _ready() -> void:
 		guide_layer.add_child(tutorial_overlay)
 		radial.dismissed.connect(tutorial.cancel_selection)
 		tutorial.finished.connect(_on_tutorial_finished)
+		hud.guidance_skipped.connect(tutorial.finish)
 		hud.set_tutorial_guidance(true)
 	var pause_layer := CanvasLayer.new()
 	pause_layer.layer = 40
@@ -69,6 +71,7 @@ func _ready() -> void:
 	pause_menu.allow_save = not tutorial_mode
 	pause_layer.add_child(pause_menu)
 	pause_menu.return_to_title.connect(_to_menu)
+	pause_menu.save_requested.connect(_save)
 	var fl := CanvasLayer.new()
 	fl.layer = 20
 	add_child(fl)
@@ -102,14 +105,15 @@ func _exit_tree() -> void:
 
 func _load_biome(id: String) -> void:
 	if view != null:
-		remove_child(view)
-		view.queue_free()
+		# Disconnect the old board before this frame can deliver more simulation signals.
+		view.free()
 	biome = id
 	Sim.active_biome = id
 	view = BiomeViewScript.new()
 	view.name = "BiomeView_" + id
 	add_child(view)
 	view.setup(id)
+	if not Sim.camera_state.is_empty(): view.restore_camera(Sim.camera_state)
 	view.clicked.connect(_on_clicked)
 	view.context_requested.connect(_open_context)
 	hud.set_biome(id, view)
@@ -121,6 +125,7 @@ func travel(id: String) -> void:
 	_transition.set_shader_parameter("glimmer", Data.palette(id, "accent"))
 	_travel_tween = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	_travel_tween.tween_property(_fade, "color:a", 1.0, 0.25)
+	_travel_tween.tween_callback(_remember_camera)
 	_travel_tween.tween_callback(_load_biome.bind(id))
 	_travel_tween.tween_property(_fade, "color:a", 0.0, 0.45)
 	_travel_tween.finished.connect(_finish_travel)
@@ -131,6 +136,9 @@ func _finish_travel() -> void:
 	_travel_tween = null
 	_fade.color.a = 0.0
 	travel_finished.emit()
+
+func _remember_camera() -> void:
+	if is_instance_valid(view): Sim.camera_state = view.camera_state()
 
 func _save() -> void:
 	if not tutorial_mode: Sim.save_game(save_path)
@@ -161,21 +169,31 @@ func _process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_S): dir.y += 1
 	view.pan_keys(dir, delta)
 
+# Capture Tab before UI focus traversal.
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.keycode == KEY_TAB and not radial.active:
+		_unhandled_key_input(event)
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	if Settings.is_open() or pause_menu.active: return
 	var k: InputEventKey = event
 	if not k.pressed or k.echo: return
 	if _guiding():
 		if k.keycode == KEY_ESCAPE: _open_pause()
-		if k.keycode == KEY_SPACE: hud._set_speed(0.0)
+		if k.keycode == KEY_SPACE: hud.toggle_pause()
 		get_viewport().set_input_as_handled()
 		return
 	match k.keycode:
 		KEY_ESCAPE: _open_pause()
 		KEY_Q: view.rotate_view(-1)
 		KEY_E: view.rotate_view(1)
-		KEY_HOME: view.reset_view()
-		KEY_SPACE: hud._set_speed(0.0)
+		KEY_TAB: hud.toggle_top_down()
+		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
+			hud.set_view_mode(HudScript.VIEW_MODES[k.keycode - KEY_1][0])
+		KEY_HOME:
+			view.reset_view()
+			hud.sync_camera()
+		KEY_SPACE: hud.toggle_pause()
 		KEY_V: hud.cycle_view_mode()
 		KEY_F1, KEY_F2, KEY_F3, KEY_F4:
 			var i: int = k.keycode - KEY_F1
@@ -187,6 +205,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			if not m2.is_empty(): Sim.remove_machine(m2.uid)
 			elif not Sim.frame_at(biome, view.selected_cell).is_empty(): Sim.remove_machine_frame(biome, view.selected_cell)
 			elif not Sim.cultivation_at(biome, view.selected_cell).is_empty(): Sim.remove_cultivation(biome, view.selected_cell)
+		_: return
+	get_viewport().set_input_as_handled()
 
 func _to_menu() -> void:
 	radial.cancel()
@@ -220,14 +240,17 @@ func _open_context(cell: Vector2i, point: Vector2) -> void:
 		entries.append(_entry("Pause" if m.enabled else "Resume", "toggle", UITheme.icon("pause" if m.enabled else "continue")))
 	elif not Sim.cultivation_at(biome, cell).is_empty():
 		entries.append(_entry("Uproot", "uproot", remove))
-	else:
+	elif Land.attachment_at(biome, cell).is_empty():
 		var life_reason := Sim.can_plant_cultivation("life", biome, cell)
-		var ember_reason := Sim.can_plant_cultivation("ember", biome, cell)
 		var frame_reason := Sim.can_place_frame(biome, cell)
 		entries.append(_entry("Sow Life", "plant_life", Art.item("life"), life_reason == "", life_reason))
-		entries.append(_entry("Sow Ember", "plant_ember", Art.item("ember"), ember_reason == "", ember_reason))
+		if biome != "desert":
+			var ember_reason := Sim.can_plant_cultivation("ember", biome, cell)
+			entries.append(_entry("Sow Ember", "plant_ember", Art.item("ember"), ember_reason == "", ember_reason))
 		entries.append(_entry("Place frame", "place_frame", Art.item("machine_frame"), frame_reason == "", frame_reason))
-		entries.append(_entry("Clear attachment", "clear", UITheme.icon("forest"), Land.get_parcel(biome, cell).attachment != ""))
+		if Land.has_attachment(biome, cell):
+			entries.append(_entry("Clear attachment", "clear", UITheme.icon("forest")))
+	entries.append_array(hud.attachment_actions(cell))
 	if _guiding():
 		for entry: Dictionary in entries:
 			entry.enabled = entry.enabled and entry.action == tutorial.action
@@ -260,6 +283,15 @@ func _context_action(action: String) -> void:
 		"inject_eternity", "inject_silence": reason = Sim.inject_frame(biome, _context_cell, action.trim_prefix("inject_"))
 		"uproot": Sim.remove_cultivation(biome, _context_cell)
 		"clear": Land.clear_attachment(biome, _context_cell)
+		"start_dismantle":
+			if not Sim.start_dismantle(biome, _context_cell):
+				reason = "请检查收集器站位" if Settings.language == "zh_CN" else "Check collector positions"
+		"cancel_dismantle":
+			if not Sim.cancel_dismantle(biome, _context_cell):
+				reason = "没有进行中的拆除" if Settings.language == "zh_CN" else "No removal in progress"
+		"tame":
+			if not Sim.tame_seabuckthorn(biome, _context_cell):
+				reason = "驯化条件未满足" if Settings.language == "zh_CN" else "Taming requirements unmet"
 	if reason != "": hud.show_toast(reason, UITheme.BAD)
 	elif _guiding(): tutorial.advance(action)
 	hud.show_inspector()

@@ -53,9 +53,9 @@ func _grow(id: String, c: Vector2i) -> bool:
 func _ready() -> void:
 	get_window().size = Vector2i(1600,960)
 	Settings.autosave_seconds = 0
-	Settings.tide_seconds = 30.0
 	Sim.set_process(false)
 	Sim.new_game(2026)
+	Sim.active_biome = REGION
 	Sim.inventory.life = 20
 	if not _require(Data.machine_order.size() == IDS.size(), "retired machine in catalog"): return
 	game = preload("res://scenes/game.tscn").instantiate()

@@ -31,10 +31,11 @@ func build(biome_id: String, seed_value: int) -> void:
 	props.name = "WoodlandAndRock"
 	add_child(props)
 	props.build(biome, seed_value, land)
-	var bridge := Crossing.new()
-	bridge.name = "UpstreamCrossing"
-	add_child(bridge)
-	bridge.build(biome, land)
+	if not Land.river_mouths[biome].is_empty():
+		var bridge := Crossing.new()
+		bridge.name = "UpstreamCrossing"
+		add_child(bridge)
+		bridge.build(biome, land)
 	var fence := Fence.new()
 	fence.name = "WorkspaceFence"
 	add_child(fence)
@@ -103,10 +104,14 @@ func _grazing_light() -> void:
 		"volcano": [Color("acafe3"),Color("ff8055")],
 		"snow": [Color("a4edff"),Color("ffd1d9")]
 	}
-	# Anchor the cold reflection and the amber clearing to the actual mouths.
+	# With no river, use the near oasis and the opposite rim.
 	var mouth_focus: Array[Vector3] = []
 	for sign_z: float in [-1., 1.]:
 		var z := sign_z * (land.EDGE + 1.3)
+		if Land.river_mouths[biome].is_empty():
+			var oasis := Vector2(Land.start_oasis - Vector2i(5, 5)) * land.TILE
+			mouth_focus.append(Vector3(oasis.x, 0, oasis.y) if sign_z < 0 else Vector3(-oasis.x, 0, z))
+			continue
 		var banks := land.river_span_at(z)
 		mouth_focus.append(land.to_global(Vector3((banks.x + banks.y) * .5, 0, z)))
 	for i in 2:

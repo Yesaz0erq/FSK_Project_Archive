@@ -1,5 +1,6 @@
 extends Control
 signal return_to_title
+signal save_requested
 const ArchiveMark := preload("res://scripts/ui/archive_mark.gd")
 const RenderLayout := preload("res://scripts/world/machine_sprites.gd")
 var active: bool = false
@@ -50,7 +51,7 @@ func _ready() -> void:
 	_button(box,_caption("继续游戏", "Resume"),close)
 	_button(box,_caption("机器图鉴", "Machine Codex"),open_codex)
 	_button(box,_caption("设置", "Settings"),Settings.open)
-	if allow_save: _button(box,_caption("保存游戏", "Save Game"),func() -> void: Sim.save_game())
+	if allow_save: _button(box,_caption("保存游戏", "Save Game"),_save_game)
 	_button(box,_caption("返回标题", "Return to Title"),func() -> void: close(); return_to_title.emit())
 	_codex = PanelContainer.new()
 	_codex.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -67,11 +68,17 @@ func _button(parent: Control, caption: String, callback: Callable) -> void:
 	b.pressed.connect(callback)
 	parent.add_child(b)
 
+func _save_game() -> void:
+	Sim.paused = _was_paused
+	save_requested.emit()
+	Sim.paused = true
+
 func open() -> void:
 	if active: return
 	_was_paused = Sim.paused
 	Sim.paused = true
 	active = true
+	Settings.pause_menu_open = true
 	_menu.show()
 	_codex.hide()
 	show()
@@ -82,6 +89,7 @@ func close() -> void:
 	if not active: return
 	Sim.paused = _was_paused
 	active = false
+	Settings.pause_menu_open = false
 	set_process(false)
 	hide()
 
@@ -89,6 +97,7 @@ func _exit_tree() -> void:
 	if active:
 		Sim.paused = _was_paused
 		active = false
+		Settings.pause_menu_open = false
 
 func _input(event: InputEvent) -> void:
 	if not active or Settings.is_open(): return
@@ -161,7 +170,7 @@ func _build_codex() -> void:
 	_codex_info.add_theme_constant_override("separation", 12)
 	detail_scroll.add_child(_codex_info)
 	page.add_child(HSeparator.new())
-	var life := UITheme.label(_caption("在空地放置机器框架后，注入永恒或静默开启 5 秒追加窗口（每项上限 1，满 1恒+1静直接进入成型），窗口结束进入 5 秒成型读条。三台机器均在潮汐后按四邻结算。", "Place a Machine Frame and inject Eternity/Silence to open a 5s addition window (capped at 1 each; 1+1 skips the remaining window), then wait 5s for forming. All three machines settle after each tide over 4 cardinal neighbors."), 15, UITheme.MUTED)
+	var life := UITheme.label(_caption("框架加注窗口 5 秒，双注满后可直接成型。成型需 5 秒。每个星刻结算四邻格。", "Inject within 5s. Dual injection starts forming immediately. Forming takes 5s. Machines work on four neighbors every cycle."), 15, UITheme.MUTED)
 	life.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	page.add_child(life)
 
@@ -209,12 +218,12 @@ func _show_machine(id: String) -> void:
 	_codex_info.add_child(details)
 	var support := int(machine.support)
 	var site := _caption("落点要求：支撑 ≥ %d" % support, "Site: Support ≥ %d" % support)
-	var energy := _caption("能量供能（随潮汐结算）", "Energy-powered (tidal settlement)") if machine.supply == "energy" else _caption("潮汐供能", "Tide-powered")
+	var energy := _caption("邻格供能", "Adjacent energy") if id == "extractor" else _caption("自动运转", "Automatic")
 	var recipe := _caption("配比：%d 永恒 + %d 静默", "Ratio: %d Eternity + %d Silence") % [int(method.get("eternity", 0)), int(method.get("silence", 0))]
 	_codex_info.add_child(UITheme.label("%s · %s · %s" % [machine.tier, energy, recipe], 15, UITheme.JADE))
 	_codex_info.add_child(UITheme.label(site, 15))
 	var reach := _caption("上下左右四格", "4 cardinal neighbors") if machine.area == "adjacent" else _caption("周围八格", "8 surrounding neighbors")
-	var work := UITheme.label(reach + " · " + tr("Tide settlement"), 15, UITheme.MUTED)
+	var work := UITheme.label(reach + " · " + _caption("每星刻 20 秒", "20s per cycle"), 15, UITheme.MUTED)
 	work.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_codex_info.add_child(work)
 	UITheme.reveal(_codex_info, 0.18)
