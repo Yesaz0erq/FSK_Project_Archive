@@ -24,8 +24,8 @@ const LIGHT := {
 		Color("c4644e"), Color(1.0, 0.56, 0.34, 0.145)
 	],
 	"snow": [
-		Color("e4eeff"), Color("3b5378"), Color("1e2c48"), Color("5a6287"),
-		Color("8ce6f8"), Color(0.74, 0.92, 1.0, 0.145)
+		Color("ffefd8"), Color("34507a"), Color("1e2c48"), Color("5a6287"),
+		Color("8ce6f8"), Color(0.92, 0.94, 1.0, 0.150)
 	],
 }
 # Glass on the two river banks, then the light over the work area.
@@ -34,6 +34,10 @@ const POOLS := {
 	"desert": [Color("48deed"), Color("ffac52"), Color("ffdba2")],
 	"volcano": [Color("9893ff"), Color("ff6932"), Color("ffb483")],
 	"snow": [Color("6eceff"), Color("ffbc74"), Color("c6daff")],
+}
+const HAZE := {
+	"forest": Color("406477"), "desert": Color("af7280"),
+	"volcano": Color("814566"), "snow": Color("668ebc"),
 }
 var _windows: Array[Node3D] = []
 var biome := "forest"
@@ -79,9 +83,10 @@ func _build_lights() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	# Low-key cool ambient so directional key light & local lamps carve deep chiaroscuro.
+	# A lower fill-to-key ratio gives cast shadows clean, readable shapes.
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = palette[1]
-	env.ambient_light_energy = 0.30 if biome == "snow" else (0.24 if biome == "volcano" else 0.27)
+	env.ambient_light_energy = {"forest": 0.24, "desert": 0.24, "volcano": 0.27, "snow": 0.23}[biome]
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.fog_enabled = true
@@ -99,7 +104,7 @@ func _build_lights() -> void:
 
 	sun.name = "Sun"
 	sun.light_color = palette[0]
-	sun.light_energy = 1.20 if biome == "snow" else 1.35
+	sun.light_energy = {"forest": 1.45, "desert": 1.40, "volcano": 1.55, "snow": 1.12}[biome]
 	sun.rotation_degrees = Vector3(-39, -57, 0)
 	sun.shadow_enabled = true
 	sun.shadow_opacity = 0.90
@@ -179,7 +184,8 @@ func _grazing_light() -> void:
 	hearth.spot_attenuation = 0.65
 	hearth.spot_angle_attenuation = 1.65
 	hearth.light_color = POOLS[biome][2]
-	hearth.light_energy = 1.62
+	# The work area is the lit stage; the valley around it falls into shadow.
+	hearth.light_energy = {"forest": 1.85, "desert": 1.70, "volcano": 2.35, "snow": 1.45}[biome]
 	hearth.light_specular = 0.35
 
 func _shaft(ray: CylinderMesh, start: Vector3, end: Vector3, width: float, tint: Color) -> void:
@@ -225,7 +231,7 @@ func _atmosphere() -> void:
 	for pos: Vector3 in [bridge, -bridge * 0.82, Vector3(-3.3, 0.0, -5.4)]:
 		pos.y = land.height_at(pos.x, pos.z)
 		var on_board := maxf(absf(pos.x), absf(pos.z)) < land.EDGE
-		var color := Color(sunlight, 0.095 if on_board else sunlight.a * 1.22)
+		var color := Color(sunlight, 0.12 if on_board else sunlight.a * 1.58)
 		_shaft(ray, pos + sun.global_basis.z * 15.0, pos - sun.global_basis.z * 1.4,
 			1.64 if on_board else 1.36, color)
 	match biome:
@@ -236,7 +242,7 @@ func _atmosphere() -> void:
 
 func _depth_atmosphere_pass() -> void:
 	# Depth-based crevice AO + dappled cloud shadows + drifting luminous ground mist
-	# (rendered inside the low-res pixel SubViewport; zero cartoon black outlines).
+	# (rendered inside the low-res pixel SubViewport; coloured rims).
 	var quad := QuadMesh.new()
 	quad.size = Vector2(2, 2)
 	var pass_node := MeshInstance3D.new()
@@ -248,7 +254,15 @@ func _depth_atmosphere_pass() -> void:
 	mat.shader = Contour
 	mat.render_priority = -120
 	var weather_seed := hash([Land.world_seed, biome, "cloud cover"])
+	var banks: Vector2 = land.river_span_at(land.crossing_z)
+	var center := land.to_global(Vector3((banks.x + banks.y) * 0.5, 0.0, land.crossing_z))
+	mat.set_shader_parameter("bridge_center", Vector2(center.x, center.z))
+	mat.set_shader_parameter("bridge_axis", Vector2(land.basis.x.x, land.basis.x.z))
+	mat.set_shader_parameter("bridge_span", (banks.y - banks.x) * 0.5 + 1.24)
 	mat.set_shader_parameter("plot_edge", land.EDGE)
+	mat.set_shader_parameter("horizon_tint", HAZE[biome])
+	mat.set_shader_parameter("edge_tint", LIGHT[biome][0])
+	mat.set_shader_parameter("sun_direction", sun.global_basis.z)
 	for i in _windows.size():
 		mat.set_shader_parameter("to_pane_%d" % i, _windows[i].global_transform.affine_inverse())
 		mat.set_shader_parameter("glass_%d" % i, POOLS[biome][i])
@@ -256,7 +270,7 @@ func _depth_atmosphere_pass() -> void:
 	mat.set_shader_parameter("shade_tint", LIGHT[biome][1].darkened(0.72))
 	mat.set_shader_parameter("mist_tint", LIGHT[biome][4])
 	mat.set_shader_parameter("cloud_opacity", 0.24 if biome in ["forest", "volcano"] else 0.20)
-	mat.set_shader_parameter("mist_density", 0.36 if biome in ["forest", "snow"] else 0.28)
+	mat.set_shader_parameter("mist_density", 0.40 if biome in ["forest", "snow"] else 0.32)
 	mat.set_shader_parameter("mist_ceiling", 1.15 if biome in ["forest", "snow"] else 0.85)
 	pass_node.material_override = mat
 	add_child(pass_node)

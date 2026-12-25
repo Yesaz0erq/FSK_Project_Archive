@@ -2,6 +2,9 @@ shader_type spatial;
 
 // Atlas layout follows DistrictProps.Paint. Each facet carries a second, painted
 // colour: e.g. the ochre shrub and the green seedling share the canopy plate.
+// The one material is shared across all districts. Wild specimens receive
+// their seasonal colour per instance without making new shader variants.
+instance uniform vec4 growing_season : source_color = vec4(1.0);
 uniform sampler2D albedo_plates : source_color, filter_nearest_mipmap, repeat_disable;
 varying vec2 paint_uv;
 varying flat float plate;
@@ -9,6 +12,7 @@ varying flat float on_plot;
 varying float sky_facing;
 varying float local_height;
 varying float foliage;
+varying vec3 branch_pos;
 
 void vertex() {
 	vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -19,6 +23,7 @@ void vertex() {
 	plate = floor(UV2.x + 0.5);
 	sky_facing = (MODEL_NORMAL_MATRIX * NORMAL).y;
 	local_height = VERTEX.y;
+	branch_pos = VERTEX;
 	// Test the instance origin, so all facets of a plant share one palette.
 	// The rails and the crossing use world-sized meshes at the scene origin.
 	vec2 root = abs(MODEL_MATRIX[3].xz);
@@ -33,6 +38,22 @@ vec2 plate_uv(vec2 p) {
 	vec2 fold = 1.0 - abs(mod(p, 2.0) - 1.0);
 	vec2 origin = vec2(mod(plate, 4.0), floor(plate * 0.25)) * 0.25;
 	return origin + (16.5 + fold * 31.0) / 256.0;
+}
+
+// Chisel broad flecks out of the green. The paired strokes sit in local
+// space, so they travel with each branch even while the camera orbits.
+vec2 leaf_marks(vec3 point) {
+	vec2 p = (point.xz + point.y * vec2(0.45, 0.91)) * vec2(2.38, 3.05);
+	p.x += floor(p.y) * 0.47;
+	vec2 cell = floor(p);
+	vec2 q = fract(p) - 0.5;
+	vec3 seed = fract(cell.xyx * vec3(0.1031, 0.1030, 0.0973));
+	seed += dot(seed, seed.yzx + 31.41);
+	float roll = fract((seed.x + seed.y) * seed.z);
+	q.y += q.x * (step(0.5, roll) - 0.5);
+	float cut = abs(q.x) + 1.55 * abs(q.y);
+	float blade = 1.0 - smoothstep(0.32, 0.43, cut);
+	return blade * vec2(step(0.71, roll), 1.0 - step(0.26, roll));
 }
 
 void fragment() {
@@ -98,11 +119,36 @@ void fragment() {
 	// Inky undersides, teal reflected light under the leaves, warm cut tips.
 	pigment *= mix(vec3(0.68, 0.76, 0.97), vec3(1.0, 1.0, 0.97), top);
 	pigment *= mix(0.74, 1.0, raised);
+	vec3 bounce = vec3(0.0);
+	if (on_plot < 0.5) {
+		if (leaf) {
+			// Deep blue undersides, jade shoulders and flecks of yellow
+			// along the shelf. Bark and flower centres keep a warmer ink.
+			vec2 marks = leaf_marks(branch_pos);
+			vec3 green = mix(paint, COLOR.rgb, 0.73);
+			green *= mix(vec3(0.31, 0.54, 0.84), vec3(1.08, 1.07, 0.99), top);
+			green *= 1.0 - 0.33 * marks.y;
+			green += vec3(0.23, 0.20, 0.045) * marks.x * top;
+			pigment = green * mix(0.65, 1.0, raised);
+			bounce = green * vec3(0.055, 0.105, 0.135) * raised * top;
+		} else if (plate == 2.0 || plate == 15.0) {
+			pigment = mix(pigment, COLOR.rgb, 0.71) * (0.5 + 0.55 * top);
+		} else if (plate == 3.0) {
+			float seam = fract(p.x * 4.0 + 0.26 * paint.g + p.y * 0.41);
+			pigment *= mix(vec3(0.59, 0.55, 0.77), vec3(1.20, 1.12, 1.06), smoothstep(0.08, 0.29, seam));
+		}
+	}
+	if (leaf && on_plot > 0.5) {
+		pigment *= growing_season.rgb;
+		float frost = (1.0 - growing_season.a) * top * raised;
+		pigment = mix(pigment, vec3(0.76, 0.91, 1.0), 0.58 * frost);
+		bounce += pigment * vec3(0.17, 0.12, 0.08) * top;
+	}
 	ALBEDO = pigment;
 	METALLIC = bronze ? 0.50 : 0.0;
 	ROUGHNESS = clamp(rough + 0.20 * length(slope), 0.18, 0.92);
 	SPECULAR = bronze || crystal ? 0.62 : 0.22;
-	EMISSION = pigment * (vec3(0.058, 0.095, 0.165) + accent * vec3(0.06, 0.11, 0.17)) * raised;
+	EMISSION = bounce + pigment * (vec3(0.058, 0.095, 0.165) + accent * vec3(0.06, 0.11, 0.17)) * raised;
 	if (luminous) {
 		float pulse = sin(floor(TIME * 8.0) * 0.225 + paint_uv.y * 2.0);
 		float glow = plate == 8.0 ? 0.56 : (plate == 15.0 ? 0.40 : 0.28);
@@ -121,10 +167,12 @@ void fragment() {
 void light() {
 	float facing = dot(NORMAL, LIGHT);
 	float angle = max(facing, 0.0);
-	float bands = 0.24 * smoothstep(0.03, 0.12, angle)
-		+ 0.40 * smoothstep(0.31, 0.40, angle)
-		+ 0.36 * smoothstep(0.68, 0.77, angle);
-	float shade = mix(angle, bands, 0.76);
+	// Dead Cells style toon ramp: three hard value steps driven by the
+	// painted normal, so relief reads as clean pixel clusters, not gradients.
+	float bands = 0.24 * smoothstep(0.04, 0.08, angle)
+		+ 0.40 * smoothstep(0.33, 0.37, angle)
+		+ 0.36 * smoothstep(0.70, 0.74, angle);
+	float shade = mix(angle, bands, 0.92);
 	vec3 tint = mix(vec3(0.63, 0.81, 1.08), vec3(1.0, 0.98, 0.90), shade);
 	vec3 energy = LIGHT_COLOR * ATTENUATION / PI;
 	// Thin leaves transmit a little green light even on the unlit face.

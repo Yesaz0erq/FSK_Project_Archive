@@ -55,10 +55,12 @@ void fragment() {
 
 void light() {
 	float angle = max(0.0, dot(NORMAL, LIGHT));
-	float bands = 0.24 * smoothstep(0.03, 0.12, angle)
-		+ 0.40 * smoothstep(0.31, 0.40, angle)
-		+ 0.36 * smoothstep(0.68, 0.77, angle);
-	float shade = mix(angle, bands, 0.76);
+	// Toon ramp with hard steps: curved brass and enamel resolve into flat
+	// planes of light, mid-tone and shadow on the low-resolution grid.
+	float bands = 0.24 * smoothstep(0.04, 0.08, angle)
+		+ 0.40 * smoothstep(0.33, 0.37, angle)
+		+ 0.36 * smoothstep(0.70, 0.74, angle);
+	float shade = mix(angle, bands, 0.92);
 	vec3 energy = LIGHT_COLOR * ATTENUATION / PI;
 	vec3 tint = mix(vec3(0.67, 0.84, 1.07), vec3(1.06, 1.0, 0.92), shade);
 	DIFFUSE_LIGHT += energy * tint * shade;

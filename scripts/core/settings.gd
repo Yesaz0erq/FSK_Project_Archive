@@ -75,9 +75,10 @@ func _heading(parent: Control, title: String) -> void:
 	var mark := ArchiveMark.new()
 	mark.custom_minimum_size = Vector2(40, 44)
 	header.add_child(mark)
-	header.add_child(UITheme.label(title, 30, UITheme.CREAM, true))
+	var caption := UITheme.header(title, 30, Color("ffe9bf"))
+	caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(caption)
 	parent.add_child(header)
-	parent.add_child(HSeparator.new())
 
 func _settings_tab(tabs: TabContainer, caption: String) -> VBoxContainer:
 	var page := VBoxContainer.new()

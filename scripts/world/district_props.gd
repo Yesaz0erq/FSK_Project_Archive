@@ -57,6 +57,7 @@ func build(biome: String, seed_value: int, terrain: Node3D, clearings := PackedV
 			if edge < 0.65 or edge > 4.7: continue
 			if _locations.randf() > 0.48 + cover.get_noise_2dv(q) * 0.68: continue
 			_place(batches, terrain, species[_locations.randi_range(2, 3)], q, _locations.randf_range(0.52, 0.95))
+	_sow_margin(biome, terrain, batches, seed_value)
 	for key: String in batches:
 		var transforms: Array = batches[key]
 		var batch := MultiMesh.new()
@@ -68,6 +69,29 @@ func build(biome: String, seed_value: int, terrain: Node3D, clearings := PackedV
 		node.name = key
 		node.multimesh = batch
 		add_child(node)
+
+# Loose groups along the banks and the untended land. The last pass uses a
+# separate sequence so additional ground cover never relocates a mature tree.
+func _sow_margin(biome: String, terrain: Node3D, batches: Dictionary, seed_value: int) -> void:
+	_locations.seed = hash([biome, seed_value, "undergrowth"])
+	var cover: String = {"forest": "sorrel", "desert": "straw", "volcano": "slag", "snow": "heather"}[biome]
+	for side in 4:
+		for group in 18:
+			var out := _locations.randf_range(1.0, 7.1)
+			var p := Vector2(PLOT_EDGE + out, _locations.randf_range(-11.7, 11.7)).rotated(side * PI * 0.5)
+			for i in _locations.randi_range(2, 5):
+				var offset := Vector2.from_angle(i * 2.4) * sqrt(float(i)) * 0.55
+				_place(batches, terrain, cover, p + offset, _locations.randf_range(0.58, 1.16))
+	for side in [-1.0, 1.0]:
+		for arm in [-1.0, 1.0]:
+			for i in 12:
+				var z: float = arm * (PLOT_EDGE + 1.8 + i * 0.95)
+				var span: Vector2 = terrain.river_span_at(z)
+				var x: float = (span.x if side < 0.0 else span.y) + side * _locations.randf_range(0.36, 0.88)
+				var point: Vector3 = terrain.to_global(Vector3(x, 0.0, z))
+				if _locations.randf() < 0.58:
+					_place(batches, terrain, "rush" if biome in ["forest", "desert"] else cover,
+						Vector2(point.x, point.z), _locations.randf_range(0.71, 1.14))
 
 func _place(batches: Dictionary, terrain: Node3D, kind: String, p: Vector2, size: float) -> void:
 	var clearance := maxf(absf(p.x), absf(p.y)) - PLOT_EDGE
@@ -97,6 +121,7 @@ func _model(kind: String, key: String) -> ArrayMesh:
 	match kind:
 		"矮草丛", "矮灌木", "life", "ember", "life_yield_herb", "life_power_fern", "life_crown_tree", "ember_yield_gravel", "ember_power_crystal", "ember_core_vein":
 			_plot_specimen(kind)
+		"sorrel", "straw", "slag", "heather", "rush": _ground_cover(kind)
 		"elder": _elder()
 		"bough": _bough()
 		"fern": _fern()
@@ -208,41 +233,82 @@ func _crown(center: Vector3, radius: float, height: float, base: Color, top: Col
 		_face(rim[i],shoulder[k],shoulder[i],crease,paint,.65)
 		_face(apex,shoulder[i],shoulder[k],top,paint,.61)
 
+# A mass of leaves is sculpted as a scalloped shelf. Its ragged skirt,
+# rounded shoulder and sunlit lid carry separate colours. The offset crest
+# lets adjacent crowns interlock instead of radiating from a single spike.
+func _leaf_bank(center: Vector3, radius: float, high: float, body: Color, light: Color) -> void:
+	var count := 14 if radius > 1.0 else 10
+	var phase := _sculpt.randf() * TAU
+	var under := center - Vector3.UP * high * 0.48
+	var crest := center + _radial(phase, radius * 0.24, high * 0.64)
+	var lip := PackedVector3Array()
+	var ridge := PackedVector3Array()
+	for i in count:
+		var angle := phase + i * TAU / count
+		var lobe := _sculpt.randf_range(0.88, 1.13)
+		var drop := _sculpt.randf_range(-0.25, -0.04) if i % 2 == 0 else 0.06
+		var reach := radius * lobe * (1.0 if i % 2 == 0 else 0.78)
+		lip.append(center + _radial(angle, reach, high * drop))
+		ridge.append(center + _radial(angle + 0.08, reach * 0.74, high * _sculpt.randf_range(0.29, 0.50)))
+	var shade := body.lerp(Color("123050"), 0.62)
+	for i in count:
+		var j := (i + 1) % count
+		var fold := body if i % 2 == 0 else body.lerp(light, 0.29)
+		_face(under, lip[j], lip[i], shade, Paint.CANOPY, 0.53)
+		_face(lip[i], lip[j], ridge[j], fold, Paint.CANOPY, 0.53)
+		_face(lip[i], ridge[j], ridge[i], fold, Paint.CANOPY, 0.53)
+		_face(crest, ridge[i], ridge[j], light, Paint.CANOPY, 0.53)
+		# Offset the leaf sprays from the radial seams and break up the skyline.
+		if i % 2 == 0:
+			var side := phase + i * TAU / count
+			var bud := ridge[i].lerp(lip[i], 0.38)
+			_leaf(bud, side + 0.58, radius * 0.49, high * 0.12, radius * 0.145, fold, high * 0.49)
+			if i % 4 == 0:
+				_leaf(ridge[i], side - 0.83, radius * 0.39, high * 0.28, radius * 0.10, light, high * 0.14)
+
 func _elder() -> void:
-	var bark := Color("65504f")
-	var elbow := Vector3(0.21, 2.2, -0.14)
-	var fork := Vector3(-0.18, 3.75, 0.26)
-	_stick(Vector3.DOWN * 0.26, elbow, 0.64, 0.42, bark, 8)
-	_stick(elbow, fork, 0.44, 0.28, bark, 7)
+	var bark := Color("804847")
+	var elbow := Vector3(0.29, 1.86, -0.22)
+	var fork := Vector3(-0.27, 3.25, 0.29)
+	_stick(Vector3.DOWN * 0.26, elbow, 0.65, 0.45, bark, 8)
+	_stick(elbow, fork, 0.47, 0.28, bark, 7)
 	for i in 6:
 		var angle := i * TAU / 6.0 + _sculpt.randf_range(-0.25, 0.25)
-		_stick(_radial(angle, 1.45, -0.13), _radial(angle, 0.27, 0.85), 0.13, 0.33, bark.darkened(0.12))
-		var anchor := _radial(angle + 0.18, 0.48, 1.72)
-		var foot := _radial(angle, 1.23, -0.10)
-		_stick(foot, anchor, 0.086, 0.052, Color("718368"), 5)
-	var jade := Color("287672").lerp(Color("608860"), _sculpt.randf() * 0.72)
-	for i in 6:
-		var a := i * TAU / 6.0 + _sculpt.randf_range(-0.25, 0.25)
-		var perch := fork + _radial(a, _sculpt.randf_range(1.35, 2.25), _sculpt.randf_range(-0.36, 0.68))
-		var tip := perch + _radial(a + 0.25, 0.58, _sculpt.randf_range(0.56, 1.03))
-		_stick(fork - Vector3.UP * 0.65, perch, 0.28, 0.17, bark)
-		_stick(perch, tip, 0.18, 0.08, bark)
-		_crown(tip, _sculpt.randf_range(1.12, 1.76), 1.36, jade, Color("809c63"))
-		_crown(tip + _radial(a + 0.8, 0.86, -0.33), 0.86, 0.94, jade.darkened(0.10), Color("70a56e"))
-		for j in 4:
-			var side := a - 0.8 + j * 0.47
-			var vine := tip + _radial(side, 1.02, -0.16)
-			var droop := vine - Vector3(0.11, _sculpt.randf_range(0.57, 1.16), -0.08)
-			_stick(droop, vine, 0.022, 0.064, Color("738855"), 4, 1, 0.65)
-			_leaf(vine.lerp(droop, 0.62), side + 0.7, 0.22, -0.14, 0.076, Color("79a278"), 0.09)
-			_leaf(vine, side, 0.46, -0.11, 0.15, jade.lightened(0.12), 0.21)
+		var foot := _radial(angle, 1.52, -0.14)
+		var knuckle := _radial(angle + 0.13, 0.74, 0.42)
+		_stick(foot, knuckle, 0.09, 0.28, bark, 5)
+		_stick(knuckle, elbow + _radial(angle, 0.30, -0.29), 0.30, 0.14, bark.lightened(0.09), 5)
 		if i % 2 == 0:
-			var forklet := perch + _radial(a + 0.56, 0.67, -0.17)
-			_stick(perch, forklet, 0.093, 0.045, bark)
-			for j in 3:
-				var cap := forklet + _radial(j * 2.1, 0.17, -0.08)
-				_crown(cap, 0.15, 0.18, Color("9e789d"), Color("d6acbf"), Paint.FRUIT)
-	_crown(fork + Vector3.UP * 1.45, 1.94, 1.52, jade, Color("b3ba70"))
+			_leaf_bank(knuckle, 0.45, 0.34, Color("286457"), Color("a7b461"))
+	var moss := Color("309682").lerp(Color("71a554"), _sculpt.randf())
+	var spring := moss.lerp(Color("d3d868"), 0.48)
+	var phase := _sculpt.randf() * TAU
+	for i in 6:
+		var a := phase + i * TAU / 6.0 + _sculpt.randf_range(-0.25, 0.25)
+		var height := -0.51 + 0.71 * (i % 3)
+		var perch := fork + _radial(a, _sculpt.randf_range(1.16, 1.80), height)
+		var tip := perch + _radial(a + 0.38, 0.73, _sculpt.randf_range(0.62, 0.95))
+		_stick(fork - Vector3.UP * 0.84, perch, 0.27, 0.17, bark)
+		_stick(perch, tip, 0.18, 0.09, bark)
+		var foliage := Color("175e64").lerp(moss, 0.23 * (i % 3))
+		var sun := moss.lerp(spring, 0.33 * (i % 3))
+		_leaf_bank(tip, _sculpt.randf_range(1.14, 1.62), 1.06, foliage, sun)
+		_leaf_bank(tip + _radial(a + 0.79, 0.95, -0.42), 0.83, 0.80, Color("17505b"), foliage)
+		if i % 2 == 0:
+			_leaf_bank(tip + _radial(a - 1.7, 0.45, 0.46), 0.87, 0.72, moss, spring)
+		# Hanging catkins are grouped at the crooks rather than scattered.
+		for j in 2:
+			var side := a + 0.3 + j * 0.44
+			var vine := tip + _radial(side, 0.92, -0.06)
+			var end := vine + _radial(side, 0.16, -_sculpt.randf_range(0.78, 1.54))
+			_stick(end, vine, 0.024, 0.068, Color("397661"), 4, Paint.CANOPY, 0.58)
+			for k in 3:
+				var sign_x := -1.0 if k % 2 else 1.0
+				_leaf(vine.lerp(end, 0.23 + 0.23 * k), side + sign_x * 1.09, 0.34 - k * 0.06, -0.08, 0.11, moss, 0.25)
+			if j == 0 and i % 2 == 0:
+				_crystal(end, 0.24, 0.115, Vector3.ZERO, Color("d16b50"), Color("ffcb6c"), Paint.FRUIT)
+	_leaf_bank(fork + Vector3.UP * 1.50, 1.98, 1.36, Color("28765a"), spring)
+	_leaf_bank(fork + Vector3(0.58, 2.13, 0.27), 1.13, 0.85, moss, spring)
 
 func _bough() -> void:
 	var bark := Color("6d5551")
@@ -253,31 +319,46 @@ func _bough() -> void:
 	_stick(knee, Vector3(0.68, 1.23, 0.11), 0.17, 0.08, bark)
 	for i in 5:
 		var p := foot.lerp(knee, i / 5.0) + Vector3(0, 0.38, 0.12)
-		_crown(p, 0.41, 0.25, Color("43735c"), Color("a4b563"))
+		_leaf_bank(p, 0.43, 0.38, Color("267164"), Color("b5ce5c"))
 	_bells(knee + Vector3(0.18, -0.35, -0.24))
 
 func _fern() -> void:
-	for k in 3:
-		var p := _radial(k * 2.1, 0.22, 0.0)
-		for j in 7:
-			var a := j * TAU / 7.0 + k * 0.86
-			var reach := _sculpt.randf_range(0.48, 0.89)
-			_leaf(p, a, reach, reach * 0.77, 0.065, Color("3f9681").lerp(Color("98b97b"), j / 9.0))
-			for n in 3:
-				var at := p + _radial(a, reach * (n + 1) * 0.16, reach * (n + 1) * 0.19)
-				_leaf(at, a - 0.64, 0.24 - n * 0.04, 0.10, 0.052, Color("7eaa71"), 0.08)
-				_leaf(at, a + 0.64, 0.24 - n * 0.04, 0.10, 0.052, Color("548f73"), 0.08)
+	# Alternating paired pinnae share a continuous arch. Wide tips survive
+	# the distant view, with more finely divided leaves on the tall stems.
+	for j in 9:
+		var angle := j * TAU / 9.0
+		var p := _radial(angle, 0.08, -0.03)
+		var reach := _sculpt.randf_range(0.59, 0.98)
+		var rise := _sculpt.randf_range(0.35, 0.63)
+		var tint := Color("268173").lerp(Color("aed652"), rise * 1.4 - 0.31)
+		var knee := p + _radial(angle, reach * 0.51, rise)
+		var end := p + _radial(angle, reach, rise - 0.14)
+		_stick(p, knee, 0.039, 0.024, Color("539156"), 4, Paint.CANOPY, 0.75)
+		_leaf(knee, angle, reach * 0.58, 0.10, 0.12, tint, 0.25)
+		for k in 4:
+			var joint := p.lerp(knee, 0.41 + k * 0.27) if k < 3 else knee.lerp(end, 0.32)
+			var green := Color("117268").lerp(tint, 0.24 + 0.24 * k)
+			for direction in [-1.0, 1.0]:
+				_leaf(joint, angle + direction * (1.18 - 0.10 * k), 0.37 - k * 0.043, 0.14, 0.103 - 0.009 * k, green, 0.10)
 
 func _bells(base := Vector3.ZERO) -> void:
-	for i in 6:
-		var angle := _sculpt.randf() * TAU
-		var p := base + _radial(angle, _sculpt.randf_range(0.04, 0.59), 0)
-		var q := p + _radial(angle, 0.08, _sculpt.randf_range(0.18, 0.59))
-		_stick(p, q, 0.031, 0.025, Color("85b3a3"), 4)
-		var rad := _sculpt.randf_range(0.10, 0.23)
-		var ring := _rim(0.21, 7, 0.15)
-		_band(q, q + Vector3.UP * 0.04, Vector2.ONE * rad * 0.63, Vector2.ONE * rad, ring, Basis.IDENTITY, Color("5cb7ad"), Color("86e7cc"), 2)
-		_band(q + Vector3.UP * 0.04, q + Vector3.UP * (rad + 0.03), Vector2.ONE * rad, Vector2.ONE * 0.018, ring, Basis.IDENTITY, Color("63c9bd"), Color("e4f7bf"), 2)
+	# Bellflowers open in a five-point star around a warm pollen heart.
+	var phase := _sculpt.randf() * TAU
+	for i in 11:
+		var a := phase + i * 2.4
+		var leaf_color := Color("17505d").lerp(Color("40ac81"), (i % 3) * 0.42)
+		_leaf(base, a, _sculpt.randf_range(0.44, 0.76), 0.24 + (i % 3) * 0.10, 0.14, leaf_color, 0.13)
+	for i in 4:
+		var angle := phase + 2.4 * i
+		var p := base + _radial(angle, 0.12 * i, -0.03)
+		var q := p + _radial(angle, 0.18, 0.83 - 0.11 * i + _sculpt.randf_range(-0.06, 0.06))
+		_stick(p, q, 0.042, 0.025, Color("66b08d"), 4, Paint.CANOPY, 0.75)
+		_leaf(p.lerp(q, 0.41), angle + 1.73, 0.26, 0.15, 0.11, Color("429f88"), 0.05)
+		for j in 5:
+			var a := angle + j * TAU / 5.0
+			var petal := Color("64d9d9") if j % 2 == 0 else Color("b4f6d7")
+			_leaf(q, a, 0.245 - i * 0.027, 0.14, 0.096 - i * 0.011, petal, 0.08, Paint.BELL)
+		_stick(q, q + Vector3.UP * 0.17, 0.054, 0.074, Color("ffd576"), 5, Paint.FRUIT, 0.75)
 
 func _sandstone(center: Vector3, width: Vector2, height: float, breadth: Array, tones: Array, drift: Vector2, paint := Paint.SANDSTONE) -> void:
 	var ring := _rim(_sculpt.randf() * TAU, 9, 0.15)
@@ -318,13 +399,13 @@ func _agave() -> void:
 		for k in 8 - j:
 			var a := (k + j * 0.47) * TAU / (8 - j)
 			var reach := (0.90 - 0.22 * j) * _sculpt.randf_range(0.82, 1.14)
-			var color := Color("699b91").lerp(Color("aec391"), j * 0.29)
-			_leaf(Vector3.UP * j * 0.052, a, reach, 0.37 + j * 0.20, 0.138 - j * 0.027, color, 0.13, Paint.AGAVE)
-	var sprig := Vector3(0.05, 1.17, -0.08)
+			var color := Color("26858c").lerp(Color("d7dc7e"), j * 0.41)
+			_leaf(Vector3.UP * j * 0.052, a, reach, 0.37 + j * 0.20, 0.184 - j * 0.029, color, 0.13, Paint.AGAVE)
+	var sprig := Vector3(0.12, _sculpt.randf_range(1.16, 1.51), -0.08)
 	_stick(Vector3.ZERO, sprig, 0.042, 0.026, Color("927e66"), 4)
 	for j in 6:
 		var bud := sprig * (0.73 + j * 0.044)
-		_stick(bud, bud + _radial(j * 2.39, 0.12, 0.082), 0.048, 0.015, Color("f2bf78"), 5, Paint.SULFUR)
+		_leaf(bud, j * 2.39, 0.18, 0.19, 0.087, Color("ff8451") if j < 3 else Color("ffda67"), 0.05, Paint.FRUIT)
 
 func _salt() -> void:
 	for i in 6:
@@ -410,6 +491,10 @@ func _fir() -> void:
 			var tip := _v(ring, k, Vector3.UP * (height - 0.18 + _sculpt.randf_range(-0.07, 0.05)), Vector2.ONE * width, Basis.IDENTITY)
 			var next := _v(ring, j, Vector3.UP * height, Vector2.ONE * width * 0.81, Basis.IDENTITY)
 			var tip_next := tip.lerp(next, 0.36) - Vector3.UP * 0.09
+			if tier < 5 and k % 2 == 0:
+				var a := atan2(tip.z, tip.x)
+				_leaf(tip.lerp(apex, 0.25), a - 0.43, width * 0.61, -0.18, width * 0.17, Color("3b9395"), 0.33, Paint.FIR)
+				_leaf(tip.lerp(apex, 0.32), a + 0.16, width * 0.57, 0.02, width * 0.19, Color("aacbd7"), 0.26, Paint.SNOW)
 			var cut := tip.lerp(apex, _sculpt.randf_range(0.22, 0.42))
 			var cut_next := next.lerp(apex, _sculpt.randf_range(0.25, 0.49))
 			_face(spine, tip_next, tip, layers[0], Paint.FIR, 0.47)
@@ -429,7 +514,9 @@ func _ice_spire() -> void:
 func _juniper() -> void:
 	for k in 6:
 		var p := _radial(k * 2.4, sqrt(float(k)) * 0.19, 0.15)
-		_crown(p, _sculpt.randf_range(0.25, 0.49), _sculpt.randf_range(0.26, 0.47), Color("527977"), Color("cad8da"), Paint.FIR if k%3 else Paint.SNOW)
+		_crown(p, _sculpt.randf_range(0.25, 0.49), _sculpt.randf_range(0.26, 0.47), Color("347580"), Color("cad8da"), Paint.FIR if k%3 else Paint.SNOW)
+		if k % 2 == 0:
+			_crystal(p + Vector3.UP * 0.24, 0.12, 0.091, Vector3.ZERO, Color("b34e51"), Color("f79754"), Paint.FRUIT)
 
 func _frost() -> void:
 	for k in 7:
@@ -437,44 +524,173 @@ func _frost() -> void:
 		var h := _sculpt.randf_range(0.20, 0.71)
 		_crystal(p, h, 0.09 + h * 0.13, p * 0.55, Color("77b7c7"), Color("d3f2f4"))
 
-# Crops keep their species model. Wild plants share four seeded silhouettes.
+# Narrow seed heads catch the light above low clusters. The same instanced
+# geometry carries broken slate shelves in the volcanic and alpine districts.
+func _ground_cover(kind: String) -> void:
+	var phase := _sculpt.randf() * TAU
+	var stone := Color("645a68") if kind == "slag" else Color("697d91")
+	if kind in ["slag", "heather"]:
+		for i in 3:
+			var foot := _radial(i * 2.1, i * 0.18, -0.14)
+			var mass := 1.0 - i * 0.29
+			var tip := foot + Vector3.UP * (0.46 * mass)
+			var rock := Vector2(0.40, 0.24) * mass
+			var rim := _rim(phase, 6, 0.18)
+			var cap := Color("ff9249") if kind == "slag" else Color("bddfe9")
+			_band(foot, tip, rock, rock * 0.74, rim, Basis.IDENTITY, stone, cap, Paint.BASALT)
+			_band(tip, tip + Vector3.UP * 0.055, rock * 0.74, rock * 0.53, rim,
+				Basis.IDENTITY, stone, cap, Paint.MAGMA if kind == "slag" else Paint.SNOW)
+		if kind == "slag": return
+	var dry := kind == "straw"
+	var tall := kind == "rush"
+	var cold := kind == "heather"
+	var low := Color("b4563b") if dry else (Color("225776") if cold else Color("1f7667"))
+	var high := Color("ffc467") if dry else (Color("83c6cf") if cold else Color("bad455"))
+	for i in 9:
+		var a := phase + i * 2.4
+		var origin := _radial(a, _sculpt.randf_range(0.02, 0.16), -0.04)
+		var reach := _sculpt.randf_range(0.18, 0.42)
+		var lift := _sculpt.randf_range(0.13, 0.39)
+		var width := 0.084 if dry or tall else 0.13
+		if tall: lift *= 1.90
+		_blade(origin, a, reach, lift, width, low, low.lerp(high, i * 0.125), 0.052)
+	if not tall and _sculpt.randf() < 0.52: return
+	for j in (3 if tall else 2):
+		var a := phase + j * 2.46
+		var stem := _radial(a, 0.11, 0.0)
+		var tip := _radial(a, 0.23 + j * 0.063, (0.99 if tall else 0.57) - 0.12 * j)
+		_stick(stem, tip, 0.033, 0.025, low, 4, Paint.REED, 0.55)
+		var bud := Color("fb9d3e") if not cold else Color("ed5d78")
+		_stick(tip, tip + _radial(a, 0.053, 0.23 if tall else 0.092), 0.08, 0.049, bud, 5, Paint.FRUIT, 0.57)
+		if not tall:
+			for petal in 4:
+				var lip := tip + _radial(a + petal * PI * 0.5, 0.12, 0.055)
+				_stick(tip, lip, 0.031, 0.065, Color("ffdd85"), 4, Paint.FRUIT, 0.57)
+
+# Crops keep their species model. Wild plants share seven seeded silhouettes.
 func plot_mesh(kind: String, variety: int = 0) -> ArrayMesh:
 	var key := kind if variety == 0 else "%s_%d" % [kind, variety]
 	if not _models.has(key): _models[key] = _model(kind, key)
 	return _models[key]
 
+# The painted fold is part of the mesh. A wide shoulder and an offset ridge
+# leave two readable colour planes even when the entire blade is six pixels.
+func _blade(root: Vector3, a: float, reach: float, lift: float, width: float, base: Color, sun: Color, arch: float) -> void:
+	var direction := _radial(a, 1.0, 0.0)
+	var side := direction.cross(Vector3.UP) * width
+	var axis := direction * reach + Vector3.UP * lift
+	var tip := root + axis + side * 0.17
+	var mid := root + axis * 0.52 + Vector3.UP * arch
+	var left := mid - side
+	var right := mid + side + axis * 0.08
+	var ridge := mid + side * 0.12 + Vector3.UP * width * 0.58
+	var under := mid - Vector3.UP * width * 0.20
+	var shade := base.lerp(Color("193d4f"), 0.42)
+	_face(root, left, ridge, base, Paint.CANOPY, 0.65)
+	_face(root, ridge, right, base.darkened(0.18), Paint.CANOPY, 0.65)
+	_face(ridge, left, tip, sun, Paint.CANOPY, 0.65)
+	_face(ridge, tip, right, base.lerp(sun, 0.48), Paint.CANOPY, 0.65)
+	_face(root, under, left, shade, Paint.CANOPY, 0.65)
+	_face(root, right, under, shade, Paint.CANOPY, 0.65)
+	_face(under, tip, left, base, Paint.CANOPY, 0.65)
+	_face(under, right, tip, base, Paint.CANOPY, 0.65)
+
+# Each basal fan has its own tilt and a contrasting pair of new leaves.
+# The longest reach, including the stem offset and scale, fits one cell.
+func _wild_grass() -> void:
+	var phase := _sculpt.randf() * TAU
+	var height := _sculpt.randf_range(0.75, 1.26)
+	var dew := Color("60f2ca").lerp(Color("e7ed63"), _sculpt.randf())
+	var root := Vector3.DOWN * 0.018
+	for i in 7:
+		var a := phase + i * 2.4
+		var reach := _sculpt.randf_range(0.32, 0.48)
+		var lift := _sculpt.randf_range(0.09, 0.26) * height
+		_blade(root, a, reach, lift, 0.093, Color("268675"), dew.lerp(Color("66b85b"), 0.42), 0.11)
+	for i in 4:
+		var a := phase + i * 1.57 + 0.56
+		_blade(root, a, 0.29 - i * 0.045, (0.32 + i * 0.058) * height, 0.088, Color("67bc60"), dew, 0.055)
+	if _sculpt.randf() > 0.54:
+		var stem := _radial(phase, 0.21, 0.56 * height)
+		_stick(root, stem, 0.027, 0.018, Color("a5ce55"), 4, Paint.CANOPY, 0.65)
+		_stick(stem, stem + _radial(phase, 0.065, 0.12), 0.053, 0.019, Color("ffed8c"), 5, Paint.FRUIT, 0.65)
+
+func _wild_shrub() -> void:
+	var phase := _sculpt.randf() * TAU
+	var copper := Color("ff6a45").lerp(Color("ffda59"), _sculpt.randf())
+	var budding := _sculpt.randf() > 0.54
+	var habit := _sculpt.randf_range(0.69, 1.36)
+	var count := _sculpt.randi_range(3, 5)
+	var heart := _radial(phase, 0.056, 0.13)
+	_stick(Vector3.DOWN * 0.02, heart, 0.084, 0.062, Color("893d49"), 5)
+	for i in count:
+		var a := phase + i * TAU / count
+		var shoulder := heart + _radial(a, 0.135, 0.045)
+		var stem := shoulder + _radial(a, 0.075, _sculpt.randf_range(0.038, 0.25) * habit)
+		_stick(heart, shoulder, 0.051, 0.039, Color("ac5550"), 4)
+		_stick(shoulder, stem, 0.042, 0.021, Color("df7141"), 4)
+		_blade(shoulder, a + 0.28, 0.29, -0.056, 0.12, Color("933351"), Color("ce5641"), 0.06)
+		for j in 3:
+			var fan := a + (j - 1) * 1.21
+			_blade(stem, fan, 0.19 if budding else 0.23, 0.095 if j == 1 else 0.022, 0.091, Color("d84f42"), copper, 0.057)
+		if budding and i % 2 == 0:
+			_stick(stem, stem + Vector3.UP * 0.16, 0.086, 0.062, Color("ff9734"), 5, Paint.FRUIT, 0.54)
+			_stick(stem + Vector3.UP * 0.14, stem + Vector3.UP * 0.20, 0.074, 0.021, Color("ffe486"), 5, Paint.FRUIT, 0.54)
+		if i % 3 == 0:
+			_blade(stem, a + 2.8, 0.14, 0.18, 0.074, copper, Color("ffe791"), 0.04)
+	_blade(heart, phase - 0.4, 0.12, 0.36, 0.14, Color("c54848"), copper, 0.08)
+
+func _dew_fern() -> void:
+	# Arching ribs with alternating leaflets and a luminous drop at the tip.
+	for i in 6:
+		var a := i * 2.4
+		var reach := 0.72 if i < 3 else 0.38
+		var h := 0.78 + i * 0.116
+		var knee := _radial(a, reach * 0.37, h * 0.72)
+		var tip := _radial(a, reach, h)
+		_stick(Vector3.ZERO, knee, 0.055, 0.035, Color("328d86"), 5, Paint.CANOPY, 0.65)
+		_stick(knee, tip, 0.038, 0.024, Color("6be1b2"), 5, Paint.CANOPY, 0.65)
+		for k in 4:
+			var point := knee.lerp(tip, k * 0.245) if k else knee * 0.72
+			var shade := Color("248d79").lerp(Color("80ffd1"), k * 0.23)
+			for signum in [-1.0, 1.0]:
+				_blade(point, a + 1.18 * signum, 0.39 - 0.046 * k, 0.17 - 0.044 * k,
+					0.118 - 0.011 * k, shade, Color("a1ffbf"), 0.039)
+		_crown(tip, 0.13, 0.21, Color("36ded6"), Color("caffff"), Paint.BELL)
+
 func _plot_specimen(kind: String) -> void:
 	match kind:
-		"矮草丛":
-			var tint := Color("78bf65").lerp(Color("dcce65"), _sculpt.randf())
-			for i in _sculpt.randi_range(7, 11):
-				var reach := _sculpt.randf_range(0.18, 0.34)
-				var height := _sculpt.randf_range(0.22, 0.44)
-				_leaf(Vector3.ZERO, i * 2.4, reach, height, 0.066, tint, 0.13)
-		"矮灌木":
-			var copper := Color("cd6332").lerp(Color("ebad56"), _sculpt.randf())
-			for i in _sculpt.randi_range(3, 5):
-				var tip := _radial(i * 2.4, _sculpt.randf_range(0.11, 0.23), 0.19 + 0.065 * i)
-				_stick(Vector3.ZERO, tip, .045, .02, Color("6a4533"))
-				_crown(tip, _sculpt.randf_range(0.13, 0.18), 0.16, Color("813c38"), copper)
+		"矮草丛": _wild_grass()
+		"矮灌木": _wild_shrub()
 		"life":
-			_stick(Vector3.ZERO, Vector3.UP * .34, .05, .03, Color("7cce73"))
-			for i in 2: _leaf(Vector3.UP * .25, PI * i + .5, .33, .29, .14, Color("b3fa79"))
+			var stalk := Vector3.UP * 0.37
+			_stick(Vector3.ZERO, stalk, 0.06, 0.037, Color("7cce73"))
+			for i in 2:
+				_blade(stalk, PI * i + 0.5, 0.41, 0.2, 0.16, Color("6cec86"), Color("e6ff80"), 0.075)
+			_crown(stalk + Vector3.UP * 0.072, 0.089, 0.16, Color("95ff65"), Color("e9ffe4"), Paint.FRUIT)
 		"life_yield_herb":
-			for i in 9: _leaf(Vector3.ZERO, i * 2.4, .5, .35 + .18 * (i % 3), .14, Color("94e66e"))
-			_stick(Vector3.ZERO, Vector3.UP * .84, .04, .03, Color("589954"))
-			_crown(Vector3.UP * .84, .15, .19, Color("eda950"), Color("fff3a5"), Paint.FRUIT)
-		"life_power_fern":
-			_fern()
-			for i in 4:
-				_crown(_radial(i * 1.57, .32, .71), .13, .2, Color("319c9e"), Color("8bfff3"), Paint.QUARTZ)
-		"life_crown_tree":
-			_stick(Vector3.ZERO, Vector3.UP * 1.32, .2, .07, Color("895638"))
+			for i in 10:
+				_blade(Vector3.ZERO, i * 2.4, 0.62 - 0.025 * i, 0.12 + 0.06 * i, 0.17,
+					Color("319868"), Color("bbfa6f"), 0.12)
+			var flower := Vector3.UP * 0.83
+			_stick(Vector3.ZERO, flower, 0.05, 0.036, Color("80c964"))
 			for i in 6:
-				var tip := _radial(i * 2.4, .36, .88 + .1 * i)
-				_stick(Vector3.UP * .52, tip, .09, .05, Color("bb8852"))
-				_crown(tip, .36, .4, Color("25836b"), Color("a6ef8e"))
-				_crown(tip - Vector3.UP * .29, .09, .13, Color("ffb33c"), Color("ffffae"), Paint.FRUIT)
+				_blade(flower, i * TAU / 6.0, 0.29, 0.048, 0.107, Color("ffba42"), Color("fffaca"), 0.047)
+			_crown(flower + Vector3.UP * 0.064, 0.135, 0.19, Color("f8882d"), Color("fff274"), Paint.FRUIT)
+		"life_power_fern": _dew_fern()
+		"life_crown_tree":
+			var fork := Vector3(0.087, 0.67, -0.08)
+			_stick(Vector3.ZERO, fork, 0.183, 0.107, Color("895638"))
+			for i in 6:
+				var a := i * 2.4
+				var perch := _radial(a, 0.37 - i * 0.029, 0.98 + 0.12 * i)
+				_stick(fork, perch, 0.087, 0.035, Color("de8f52"))
+				_crown(perch, 0.343, 0.395, Color("22846c"), Color("9bea74"))
+				var fruit := perch + _radial(a, 0.126, -0.243)
+				_stick(perch, fruit, 0.033, 0.022, Color("698e45"), 4)
+				_crown(fruit, 0.114, 0.19, Color("ff7d38"), Color("fff672"), Paint.FRUIT)
+			for i in 4:
+				_blade(Vector3.UP * 0.048, i * PI / 2.0, 0.39, 0.16, 0.13, Color("21705d"), Color("a3df62"), 0.1)
 		"ember":
 			_crystal(Vector3.ZERO, .56, .24, Vector3.ZERO, Color("a23337"), Color("ff954c"), Paint.MAGMA)
 		"ember_yield_gravel":

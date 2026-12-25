@@ -30,7 +30,7 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	theme = UITheme.build()
 	var shade := ColorRect.new()
-	shade.color = Color("081125bb")
+	shade.color = Color("060a12c4")
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(shade)
 	_menu = PanelContainer.new()
@@ -49,12 +49,12 @@ func _ready() -> void:
 	mark.custom_minimum_size = Vector2(42, 42)
 	header.add_child(mark)
 	header.add_child(UITheme.label(_caption("已暂停", "Paused"),32,UITheme.CREAM,true))
-	box.add_child(HSeparator.new())
-	_button(box,_caption("继续游戏", "Resume"),close)
-	_button(box,_caption("机器图鉴", "Machine Codex"),open_codex)
-	_button(box,_caption("设置", "Settings"),Settings.open)
-	if allow_save: _button(box,_caption("保存游戏", "Save Game"),func() -> void: Sim.save_game())
-	_button(box,_caption("返回标题", "Return to Title"),func() -> void: close(); return_to_title.emit())
+	box.add_child(UITheme.rule(UITheme.BRASS_MID, 24.0))
+	_button(box,_caption("继续游戏", "Resume"),close, "continue")
+	_button(box,_caption("机器图鉴", "Machine Codex"),open_codex, "glossary")
+	_button(box,_caption("设置", "Settings"),Settings.open, "settings")
+	if allow_save: _button(box,_caption("保存游戏", "Save Game"),func() -> void: Sim.save_game(), "save")
+	_button(box,_caption("返回标题", "Return to Title"),func() -> void: close(); return_to_title.emit(), "menu")
 	_codex = PanelContainer.new()
 	_codex.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_codex.offset_left = -520; _codex.offset_right = 520
@@ -62,10 +62,14 @@ func _ready() -> void:
 	add_child(_codex)
 	hide()
 
-func _button(parent: Control, caption: String, callback: Callable) -> void:
+func _button(parent: Control, caption: String, callback: Callable, glyph: String = "") -> void:
 	var b := Button.new()
 	b.text = caption
 	b.custom_minimum_size.y = 44
+	if glyph != "":
+		b.icon = UITheme.icon(glyph, UITheme.BRASS if glyph == "continue" else UITheme.JADE)
+		b.add_theme_constant_override("h_separation", 8)
+		if glyph == "continue": UITheme.style_button(b, "primary", 14, 6)
 	UITheme.button_motion(b)
 	b.pressed.connect(callback)
 	parent.add_child(b)
@@ -119,7 +123,7 @@ func _build_codex() -> void:
 	_codex.add_child(page)
 	var header := HBoxContainer.new()
 	page.add_child(header)
-	var title := UITheme.label(_caption("机器图鉴", "Machine Codex"), 31, UITheme.CREAM, true)
+	var title := UITheme.header(_caption("机器图鉴", "Machine Codex"), 31, Color("ffe9bf"))
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 	_button(header, _caption("返回暂停菜单", "Back to Menu"), func() -> void:
@@ -204,12 +208,12 @@ func _show_machine(id: String) -> void:
 	_play_button.toggled.connect(_toggle_play)
 	var right := _preview_button(controls, "▶", _caption("向右转", "Rotate right"))
 	right.pressed.connect(_turn_preview.bind(1))
-	_codex_info.add_child(UITheme.label(str(machine.name), 30, UITheme.BRASS, true))
+	_codex_info.add_child(UITheme.header(str(machine.name), 28, UITheme.BRASS))
 	var description := UITheme.label(str(machine.description), 17)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_codex_info.add_child(description)
 	_codex_info.add_child(HSeparator.new())
-	_codex_info.add_child(UITheme.label(_caption("操作部署", "Deployment"), 18, UITheme.JADE))
+	_codex_info.add_child(UITheme.header(_caption("操作部署", "Deployment"), 18, UITheme.JADE))
 	var method: Dictionary = machine.get("deployment", {})
 	var details := UITheme.label(str(method.instructions), 16)
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

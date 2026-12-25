@@ -21,6 +21,121 @@ static var _glints: Dictionary = {}
 static var _glint_seed := -1
 static var _pbr_maps: Dictionary = {} # albedo_tex -> {"normal": Texture2D, "rough": Texture2D}
 
+# Paint at a fixed texel density before generating the normal, roughness and
+# mip chain. A cluster has a low, cool cast shadow, a body and a broken sunlit
+# edge. Drawing into the shared atlas keeps the strokes on the rotating tiles.
+const SEDGE := [
+	"      4       3",
+	"      43   3342",
+	"  33  432 3432 ",
+	"   32 332332   ",
+	" 4 322 3221  33",
+	" 432211221 442 ",
+	"  33321123321  ",
+	"   22111221   2",
+	"111 1121112221 ",
+	" 1111111111    ",
+	"     1111      ",
+]
+const CLOVER := [
+	"  333    44 ",
+	" 34332  4332",
+	"  3221 3321 ",
+	"   221121   ",
+	"  332112233 ",
+	" 43321123332",
+	"  2111  221 ",
+	"   11      ",
+]
+const SHALE := [
+	"    44444  ",
+	"  44333332 ",
+	" 4333333322",
+	" 3333322221",
+	" 2222221111",
+	"  1111111  ",
+]
+const SHARD := [
+	"  44   ",
+	" 43332 ",
+	"4332211",
+	"221111 ",
+]
+# Palette order is cast shadow, turning plane, upper plane, rim.
+const LEAVES := [
+	["103437", "227054", "61a955", "bfdb68"],
+	["373937", "747239", "adc151", "ffe486"],
+	["2a2538", "656437", "a4af4f", "ffbe5f"],
+	["22344f", "4c8292", "92c7bd", "e3f5e4"],
+]
+const CHIPS := [
+	["523635", "996336", "c99555", "efce86"],
+	["713332", "b55939", "df9164", "ffcb82"],
+	["302039", "743940", "bc6651", "ffa563"],
+	["34435e", "627999", "a1bed2", "edfcff"],
+]
+static var _prints := {}
+
+static func _stamp(image: Image, corner: Vector2i, p: Vector2i, rows: Array,
+		inks: Array[Color], opacity: float, mirror: int) -> void:
+	for y in rows.size():
+		var scanline: String = rows[y]
+		for x in scanline.length():
+			var ink := scanline.unicode_at(x) - 49
+			if ink < 0: continue
+			# Wrap the motif inside the usable 252 texels of this one biome.
+			var xy := corner + Vector2i(posmod(p.x + x * mirror, 252), posmod(p.y + y, 252))
+			image.set_pixelv(xy, image.get_pixelv(xy).lerp(inks[ink], opacity))
+
+# Broken facets under the marks: a tuft sits on a raised moss pad, while the
+# windward edge of an eroded lip is lighter than the seam just below it.
+static func _bed(image: Image, corner: Vector2i, p: Vector2i, inks: Array[Color],
+		grass: bool, mirror: int, width: int) -> void:
+	for x in range(-5, width):
+		var slope := (x + 4) >> 2
+		var thick := mini(mini(x + 6, width - x), 6 if grass else 3)
+		var h := 4 + slope + (2 if x > 8 else 0)
+		for dy in range(-thick, thick):
+			var xy := corner + Vector2i(posmod(p.x + x * mirror, 252), posmod(p.y + h + dy, 252))
+			var face := 2 if dy < 0 else 0
+			var strength := 0.27 if grass else (0.46 if dy == -1 or dy == 0 else 0.22)
+			image.set_pixelv(xy, image.get_pixelv(xy).lerp(inks[face], strength))
+
+static func brushwork(source: Texture2D, grass: bool) -> Texture2D:
+	if source == null: return source
+	var key := source.get_instance_id()
+	if _prints.has(key): return _prints[key]
+	var image := source.get_image()
+	if image == null or image.is_empty(): return source
+	if image.is_compressed() and image.decompress() != OK: return source
+	image.resize(512, 512, Image.INTERPOLATE_TRILINEAR)
+	var rng := RandomNumberGenerator.new()
+	for district in BIOME_ROWS.size():
+		rng.seed = 3769 + 263 * district + int(grass)
+		var corner := Vector2i(district % 2, district >> 1) * 256 + Vector2i(2, 2)
+		var inks: Array[Color] = []
+		for color in (LEAVES[district] if grass else CHIPS[district]):
+			inks.append(Color(color))
+		# Group the marks on a loose lattice with gaps. Two or three strokes
+		# read as one island, rather than a carpet of equally bright flecks.
+		for j in 10:
+			for i in 10:
+				if rng.randf() < (0.19 if grass else 0.31): continue
+				var p := Vector2i(i, j) * 25 + Vector2i(rng.randi_range(-10, 10), rng.randi_range(-10, 10))
+				var mirror := 1 if rng.randf() < 0.55 else -1
+				var opacity := rng.randf_range(0.47, 0.83)
+				_bed(image, corner, p, inks, grass, mirror, rng.randi_range(12, 26))
+				var broad := SEDGE if grass else SHALE
+				var small := CLOVER if grass else SHARD
+				_stamp(image, corner, p, broad if rng.randf() < 0.61 else small, inks, opacity, mirror)
+				if rng.randf() < 0.68:
+					var q := p + Vector2i(rng.randi_range(9, 16) * mirror, rng.randi_range(-6, 7))
+					_stamp(image, corner, q, small, inks, opacity * 0.78, mirror)
+	image.generate_mipmaps()
+	var result := ImageTexture.create_from_image(image)
+	_prints[key] = result
+	return result
+
 static func _edge(position: int) -> float:
 	return PAINT_EDGES[posmod(position, PAINT_EDGES.size())]
 
@@ -112,6 +227,8 @@ static func apply(tile: MeshInstance3D, id: String, biome: String, cell: Vector2
 	top.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 	top.uv1_offset = Vector3(offset.x, offset.y, 0)
 	top.uv1_scale = Vector3(span.x, span.y, 1)
+	if id in ["sheet_grass", "sheet_sand"]:
+		top.albedo_texture = brushwork(top.albedo_texture, id == "sheet_grass")
 	var maps := _ensure_pbr_maps(top.albedo_texture, is_water)
 	if not maps.is_empty():
 		top.normal_enabled = true

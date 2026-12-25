@@ -6,6 +6,10 @@ signal hovered(cell: Vector2i)
 signal clicked(cell: Vector2i, button: int)
 signal context_requested(cell: Vector2i, point: Vector2)
 
+const WILD_PIGMENT := {
+	"forest": Color("fbffff"), "desert": Color("ffe5c1"),
+	"volcano": Color("ffbebf"), "snow": Color("b8deff65"),
+}
 const TILE: float = 1.6
 const GRID: int = 11
 const VOLUMES := {
@@ -51,7 +55,7 @@ const PIXEL_GRADE := {
 	"snow": {
 		"shadow": Color("111734"),
 		"mid": Color("f2f7ff"),
-		"highlight": Color("d8f3ff"),
+		"highlight": Color("ffeed8"),
 		"bloom": 0.30,
 		"vignette": 0.22,
 	},
@@ -414,7 +418,8 @@ func _sync_ground_marks(cell: Vector2i, p: Dictionary) -> void:
 			prop.name = "Wild"
 			# Keep the silhouette inside the cell and the same after a tide or reload.
 			var variety := hash([Land.world_seed, biome, cell])
-			prop.mesh = _specimens.plot_mesh(p.attachment, variety % 4)
+			prop.mesh = _specimens.plot_mesh(p.attachment, variety % 7)
+			prop.set_instance_shader_parameter("growing_season", WILD_PIGMENT[biome])
 			var angle := float((variety >> 2) & 63) * TAU / 64.0
 			prop.rotation.y = angle
 			prop.position = Vector3(0.09, 0.315, 0.0).rotated(Vector3.UP, angle)

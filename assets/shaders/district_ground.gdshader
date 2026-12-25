@@ -98,11 +98,25 @@ void fragment() {
 	// Relief follows broad sediment shelves, leaving painted accents intact.
 	float grain = noise2(brush * vec2(1.5, 2.8));
 	pigment *= 0.88 + 0.04 * floor(5.0 * flecks);
-	pigment *= 0.97 + 0.06 * grain;
+	// Broken shelves of moss, rock and exposed sand. Both faces of the
+	// same shelf share a ridge so the highlights don't float above the soil.
+	vec2 shelf_uv = brush * vec2(0.44, 0.89);
+	shelf_uv.y += 0.35 * patches + 0.12 * flecks;
+	float shelf = noise2(shelf_uv) + 0.16 * (grain - 0.5);
+	float cut = smoothstep(0.45, 0.48, shelf);
+	float seam = cut * (1.0 - smoothstep(0.49, 0.52, shelf));
+	float lip = smoothstep(0.52, 0.54, shelf) * (1.0 - smoothstep(0.54, 0.59, shelf));
+	float flint = smoothstep(0.52, 0.79, grain) * smoothstep(0.25, 0.65, flecks);
+	vec3 lit = district == 3 ? vec3(0.53, 0.85, 1.0) : vec3(1.0, 0.81, 0.44);
+	pigment *= mix(vec3(0.71, 0.80, 0.92), vec3(1.07, 1.04, 0.97), cut);
+	pigment *= 1.0 - 0.23 * seam;
+	pigment += lit * (0.085 * lip + 0.11 * flint);
+	pigment *= 0.92 + 0.13 * grain;
 
 	float across = abs(UV2.y) - 3.0;
 	vec2 flow = p * vec2(0.20, 0.22) + vec2(patches * 0.12, 0.0);
 	float wet_bank = 0.0;
+	float shore_foam = 0.0;
 	float water_lod = paint_lod(flow * span);
 	float margin_lod = paint_lod(UV);
 	if (across >= 0.0 && across <= 1.0) {
@@ -113,6 +127,8 @@ void fragment() {
 		float edge_distance = min(across, 1.0 - across);
 		float waterline = edge_distance + (flecks - 0.5) * 0.035;
 		float shore = smoothstep(0.018, 0.085, waterline);
+		shore_foam = smoothstep(0.012, 0.036, waterline) * (1.0 - smoothstep(0.043, 0.068, waterline));
+		shore_foam *= smoothstep(0.34, 0.64, grain + 0.26 * flecks);
 		float flooded = smoothstep(0.52, 0.99, level);
 		float wet = smoothstep(0.12, 0.33, level) * mix(shore, 1.0, flooded);
 		// Dampen the stone close to the waterline as the tide falls.
@@ -147,7 +163,7 @@ void fragment() {
 	NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * vec3(tilt.x, 0.0, tilt.y));
 	float rough = mix(0.88 - 0.15 * grain - 0.24 * wet_bank, 0.54, stream);
 	ALBEDO = pigment;
-	EMISSION = reflection * stream;
+	EMISSION = (reflection + vec3(0.35, 0.74, 0.68) * shore_foam * 0.60 * transition) * stream;
 	ROUGHNESS = rough;
 	METALLIC = mix(0.05 + 0.12 * wet_bank, 0.12, stream);
 	SPECULAR = mix(0.24, 0.16, stream);
@@ -162,11 +178,12 @@ void light() {
 	vec3 h = normalize(l + v);
 
 	float ndl = max(0.0, dot(n, l));
-	float stepped = 0.25 * smoothstep(0.04, 0.14, ndl)
-		+ 0.35 * smoothstep(0.30, 0.42, ndl)
-		+ 0.25 * smoothstep(0.58, 0.70, ndl)
-		+ 0.15 * smoothstep(0.80, 0.90, ndl);
-	float shade = mix(ndl, stepped, 0.50);
+	// Terraced toon ramp: hills break into readable planes of value.
+	float stepped = 0.25 * smoothstep(0.06, 0.11, ndl)
+		+ 0.35 * smoothstep(0.33, 0.39, ndl)
+		+ 0.25 * smoothstep(0.61, 0.67, ndl)
+		+ 0.15 * smoothstep(0.82, 0.87, ndl);
+	float shade = mix(ndl, stepped, 0.80);
 	vec3 temp = mix(vec3(0.72, 0.81, 1.12), vec3(1.06, 1.01, 0.95), shade);
 	DIFFUSE_LIGHT += shade * temp * LIGHT_COLOR * ATTENUATION / PI;
 

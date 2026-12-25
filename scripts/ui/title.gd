@@ -12,6 +12,7 @@ func _ready() -> void:
 	var showcase_seed: int = randi() % 1000000
 	Land.generate(showcase_seed)
 	var biome: String = Data.biome_order[randi() % Data.biome_order.size()]
+	UITheme.set_accent(Data.palette(biome, "accent"))
 	_view = BiomeViewScript.new()
 	add_child(_view)
 	_view.setup(biome, true)
@@ -159,15 +160,9 @@ func _heading(text: String, font_size: int, color: Color, base: Font, spacing: i
 func _action(text: String, cb: Callable, glyph: String, primary: bool = false) -> Button:
 	var button := _button(text, cb)
 	button.icon = UITheme.icon(glyph, UITheme.BRASS if primary else UITheme.JADE)
-	button.add_theme_constant_override("h_separation", 4)
+	button.add_theme_constant_override("h_separation", 8)
 	if primary: button.add_theme_color_override("font_color", Color("fff1c8"))
-	var fill := Color("1e4849") if primary else Color("192536")
-	var inks := {"normal": fill, "hover": fill.lightened(0.12), "pressed": fill.darkened(0.18)}
-	for state: String in inks:
-		var frame := UITheme.frame(inks[state], 10)
-		# Balance the icon's advance to keep captions on the masthead's axis.
-		frame.content_margin_right = 10 + button.icon.get_width() + 4
-		button.add_theme_stylebox_override(state, frame)
+	UITheme.style_button(button, "primary" if primary else "normal", 14, 6)
 	return button
 
 func _button(text: String, cb: Callable) -> Button:

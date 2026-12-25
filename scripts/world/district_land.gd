@@ -54,7 +54,10 @@ func build(biome_id: String, seed_value: int) -> void:
 		paint.shader = GroundShader
 		paint.set_shader_parameter("district", _district)
 		for i in IDS.size():
-			paint.set_shader_parameter("paint_%d" % i, load("res://assets/terrain/%s_top.png" % IDS[i]))
+			var plate: Texture2D = load("res://assets/terrain/%s_top.png" % IDS[i])
+			if i < 2:
+				plate = Surface.brushwork(plate, i == 1)
+			paint.set_shader_parameter("paint_%d" % i, plate)
 		_district_materials[biome] = paint
 	_mat = _district_materials[biome].duplicate()
 	for y in 11:

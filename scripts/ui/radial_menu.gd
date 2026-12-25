@@ -29,7 +29,7 @@ func _ready() -> void:
 	_hover_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hover_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_hover_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hover_label.add_theme_stylebox_override("normal", UITheme.box(Color("0b0f17f4"), UITheme.BORDER, 4, 1, 6))
+	_hover_label.add_theme_stylebox_override("normal", UITheme.frame(Color("0b0f15f6"), 13))
 	_hover_label.hide()
 	add_child(_hover_label)
 	get_window().focus_exited.connect(cancel)
@@ -135,7 +135,7 @@ func _update_hover_label() -> void:
 	if not enabled and hint != "":
 		text += "\n" + hint
 	_hover_label.text = text
-	_hover_label.add_theme_color_override("font_color", UITheme.BRASS if enabled else UITheme.MUTED)
+	_hover_label.add_theme_color_override("font_color", _tint(entry).lightened(0.3) if enabled else UITheme.MUTED)
 	_hover_label.reset_size()
 	var label_size := _hover_label.get_combined_minimum_size()
 	var bounds := get_viewport_rect().size
@@ -178,33 +178,72 @@ func sector_polygon(index: int) -> PackedVector2Array:
 		points.append(center + Vector2.from_angle(lerpf(first, last, float(s) / float(steps - 1))) * INNER)
 	return points
 
+## Each sector is a pane of glass in the colour of what it spends or makes.
+func _tint(entry: Dictionary) -> Color:
+	var action := str(entry.get("action", ""))
+	match action:
+		"plant_life": return Data.item_color("life")
+		"plant_ember": return Data.item_color("ember")
+		"inject_eternity": return Data.item_color("eternity")
+		"inject_silence": return Data.item_color("silence")
+		"place_frame": return Data.item_color("machine_frame")
+		"dismantle", "dismantle_frame", "uproot": return UITheme.BAD
+		"clear": return Color("b7c47a")
+		"toggle": return UITheme.JADE
+	return UITheme.BRASS
+
 func _draw() -> void:
 	if not active or options.is_empty(): return
 	var count := options.size()
 	var step_angle := TAU / float(count)
 	var arc_half := minf(0.16, step_angle * 0.28)
+	draw_circle(center, OUTER * _aperture + 16.0, Color(0.02, 0.03, 0.05, 0.42))
 	for i in range(count):
 		var angle := -PI * 0.5 + float(i) * step_angle
 		var enabled: bool = bool(options[i].enabled)
 		var weight := _weights[i] if i < _weights.size() else 0.0
 		var radius := OUTER * _aperture + weight * 5.0
+		var tint := _tint(options[i]) if enabled else UITheme.MUTED
 		var points := sector_polygon(i)
-		var ink := Color("0d121cf6") if enabled else Color("11151eed")
-		var lit := Color("203c3c") if enabled else Color("232731")
-		draw_colored_polygon(points, ink.lerp(lit, weight))
+		var ink := Color("0d121cf4") if enabled else Color("10141bec")
+		var glass := Color(tint.darkened(0.58), 0.96)
+		draw_colored_polygon(points, ink.lerp(glass, 0.18 + 0.82 * weight if enabled else 0.0))
+		# Lead came along the sector edge, brass where it faces the cursor.
 		points.append(points[0])
-		var rim := UITheme.BORDER.lerp(UITheme.BRASS if enabled else UITheme.MUTED, weight)
-		draw_polyline(points, rim, 1.0, true)
-		draw_arc(center, radius - 5, angle - arc_half - weight * 0.10, angle + arc_half + weight * 0.10, 6, rim, 3.0)
+		draw_polyline(points, UITheme.INK, 3.0)
+		var rim := UITheme.BRASS_DARK.lerp(tint.lightened(0.2) if enabled else UITheme.MUTED, 0.25 + 0.75 * weight)
+		draw_polyline(points, rim, 1.0)
+		draw_arc(center, radius - 6, angle - arc_half - weight * 0.12, angle + arc_half + weight * 0.12, 8, Color(tint, 0.35 + 0.65 * weight), 3.0)
 		var cursor := center + Vector2.from_angle(angle) * (INNER + 11)
+		draw_rect(Rect2(cursor.round() - Vector2(3, 3), Vector2(6, 6)), UITheme.INK)
 		draw_rect(Rect2(cursor.round() - Vector2(2, 2), Vector2(4, 4)), rim)
 		var icon: Variant = options[i].get("icon")
 		if not icon is Texture2D: continue
 		var dist := 89.0 * _aperture + weight * 2.5
 		var icon_center := center + Vector2.from_angle(angle) * dist
 		var tex_size := (icon as Texture2D).get_size()
-		var scale := minf(ICON_BOX / maxf(1.0, tex_size.x), ICON_BOX / maxf(1.0, tex_size.y))
+		var scale := minf(ICON_BOX / maxf(1.0, tex_size.x), ICON_BOX / maxf(1.0, tex_size.y)) * (1.0 + 0.12 * weight)
 		var draw_size := tex_size * scale
-		draw_texture_rect(icon, Rect2(icon_center - draw_size * 0.5, draw_size), false, Color.WHITE if enabled else Color("97a7b7a6"))
-	draw_circle(center, INNER - 3, Color("090c14f2"))
-	draw_arc(center, INNER - 4, 0.0, TAU, 12, UITheme.BORDER, 1.5)
+		if enabled and weight > 0.05:
+			draw_circle(icon_center, ICON_BOX * 0.62, Color(tint, 0.16 * weight))
+		draw_texture_rect(icon, Rect2(icon_center - draw_size * 0.5, draw_size), false, Color.WHITE if enabled else Color("97a7b78c"))
+	# Brass bezel with a tick at every sector and a jewelled hub.
+	var outer := OUTER * _aperture + 9.0
+	draw_arc(center, outer, 0.0, TAU, 64, UITheme.INK, 5.0)
+	draw_arc(center, outer, 0.0, TAU, 64, UITheme.BRASS_MID, 2.0)
+	for i in range(count * 3):
+		var a := -PI * 0.5 + float(i) * step_angle / 3.0
+		var major := i % 3 == 0
+		var tick := center + Vector2.from_angle(a) * outer
+		var s := 4.0 if major else 2.0
+		draw_rect(Rect2(tick.round() - Vector2(s, s) * 0.5, Vector2(s, s)), UITheme.BRASS_LIGHT if major else UITheme.BRASS_DARK)
+	draw_circle(center, INNER - 2, UITheme.INK)
+	draw_circle(center, INNER - 5, Color("0b1018"))
+	draw_arc(center, INNER - 4, 0.0, TAU, 24, UITheme.BRASS_MID, 2.0)
+	var hub := UITheme.accent
+	if selected >= 0 and selected < count and bool(options[selected].enabled): hub = _tint(options[selected])
+	var r := 9.0
+	draw_colored_polygon(PackedVector2Array([center + Vector2(0, -r - 2), center + Vector2(r + 2, 0), center + Vector2(0, r + 2), center + Vector2(-r - 2, 0)]), UITheme.INK)
+	draw_colored_polygon(PackedVector2Array([center + Vector2(0, -r), center + Vector2(r, 0), center + Vector2(0, r), center + Vector2(-r, 0)]), hub.darkened(0.25))
+	draw_colored_polygon(PackedVector2Array([center + Vector2(0, -r), center + Vector2(r, 0), center, center + Vector2(-r, 0)]), hub)
+	draw_rect(Rect2(center + Vector2(-2, -6), Vector2(3, 3)), hub.lightened(0.6))

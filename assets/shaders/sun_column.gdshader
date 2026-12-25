@@ -34,10 +34,12 @@ void fragment() {
 	float vertical = max(0.0, 1.0 - mid.y * mid.y);
 	// Three differently sized slits, fading at the caps of the volume.
 	float qt = floor(TIME * 10.0) / 10.0;
-	float axis = mid.x * 0.91 + mid.z * 0.41;
-	float slit = 0.46 + 0.44 * (1.0 - smoothstep(0.08, 0.24, abs(axis + 0.22)))
-		+ 0.36 * (1.0 - smoothstep(0.01, 0.07, abs(axis - 0.13)))
-		+ 0.27 * (1.0 - smoothstep(0.02, 0.16, abs(axis - 0.44)));
+	// Project the slit pattern across the beam, even in quarter-turn views.
+	vec2 across = normalize(vec2(ray.z, -ray.x) + vec2(0.0001));
+	float axis = dot(mid.xz, across);
+	float slit = 0.26 + 0.68 * (1.0 - smoothstep(0.08, 0.24, abs(axis + 0.22)))
+		+ 0.58 * (1.0 - smoothstep(0.01, 0.07, abs(axis - 0.13)))
+		+ 0.48 * (1.0 - smoothstep(0.02, 0.16, abs(axis - 0.44)));
 	float shimmer = 0.95 + 0.05 * sin(seed + qt * 0.56 + mid.y * 3.0);
 	ALBEDO = radiance.rgb;
 	ALPHA = radiance.a * core * vertical * length_inside * slit * shimmer;

@@ -10,6 +10,10 @@ uniform vec4 mid_tint : source_color;
 uniform vec4 highlight_tint : source_color;
 uniform float bloom_strength : hint_range(0.0, 1.0) = 0.28;
 uniform float vignette_strength : hint_range(0.0, 0.6) = 0.24;
+// Texel-level local contrast and a gentle S-curve: crisp cluster edges and
+// deeper darks without blurring or adding new colours between texels.
+uniform float crispness : hint_range(0.0, 0.6) = 0.20;
+uniform float contrast : hint_range(0.0, 0.6) = 0.24;
 
 float luma(vec3 c) {
 	return dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -31,6 +35,13 @@ void fragment() {
 	vec2 crop = floor(border + texel_offset * vec2(1.0, -1.0) * pixel_scale + 0.5);
 	vec2 cell = floor((FRAGCOORD.xy + crop) / pixel_scale) + 0.5;
 	vec3 base = textureLod(TEXTURE, cell / vp_size, 0.0).rgb;
+	vec3 cross4 = textureLod(TEXTURE, sample_uv(cell + vec2(1.0, 0.0)), 0.0).rgb
+		+ textureLod(TEXTURE, sample_uv(cell - vec2(1.0, 0.0)), 0.0).rgb
+		+ textureLod(TEXTURE, sample_uv(cell + vec2(0.0, 1.0)), 0.0).rgb
+		+ textureLod(TEXTURE, sample_uv(cell - vec2(0.0, 1.0)), 0.0).rgb;
+	// Sharpen value only, so edges gain contrast without chromatic fringes.
+	float edge = luma(base) - luma(cross4) * 0.25;
+	base = max(vec3(0.0), base + vec3(clamp(edge, -0.12, 0.12) * crispness));
 	vec3 glow = vec3(0.0);
 	for (int i = 0; i < 4; i++) {
 		vec2 dir = vec2(i < 2 ? 1.0 : -1.0, i % 2 == 0 ? 1.0 : -1.0);
@@ -50,6 +61,9 @@ void fragment() {
 	pigment += shadow_tint.rgb * (1.0 - lift) * 0.42;
 	pigment += (highlight_tint.rgb - vec3(luma(highlight_tint.rgb))) * 0.13 * bright;
 	float band = luma(pigment);
+	float curved = mix(band, band * band * (3.0 - 2.0 * band), contrast);
+	pigment *= curved / max(band, 0.002);
+	band = curved;
 	float relief = floor(band * 28.0 + 0.5) / 28.0 - band;
 	pigment += relief * 0.42 * smoothstep(0.045, 0.20, band);
 
